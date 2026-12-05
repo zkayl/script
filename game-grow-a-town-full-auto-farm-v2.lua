@@ -341,7 +341,7 @@ end)
 
 sectionLine(128)
 
-sectionLabel("GOLPE BOOLEAN", 132)
+sectionLabel("WEAK SPOT", 132)
 local originalBtn = makeButton(body, "ORIGINAL", UDim2.new(0, 0, 0, 146), UDim2.new(0.49, -3, 0, 24))
 local trueBtn = makeButton(body, "TRUE", UDim2.new(0.51, 3, 0, 146), UDim2.new(0.49, -3, 0, 24))
 originalBtn.TextSize = 10
