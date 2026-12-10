@@ -2,8 +2,13 @@
     script    : AUTO TAPES
     coded by  : Kayl
     created   : 2026-12-09
-    version   : 2.4.3
-    changes   : Koordinat bawaan p2/p3 dikembalikan + fallback jarak 25 stud (seperti v2.3) kalau teks prompt tidak cocok
+    version   : 2.4.5
+    changes   : Collect/Upload fire dikembalikan: cek Collect siap + collectTapes pakai fallback jarak lagi (25 stud) tapi prompt Record dikecualikan
+                Status nulis kalau prompt Collect belum ketemu (biar kelihatan kenapa Upload belum fire)
+                (v2.4.4) Posisi Record dikunci ke titik yang ditandai (tidak lagi pindah ke prompt kembar lain)
+                Collect/Computer: posisi tidak ikut bergeser, pencarian teks dibatasi radius dari koordinat
+                Fallback jarak 25 -> 10 stud dan tidak dipakai buat cek Collect siap (dulu bisa salah ambil prompt Record)
+                (v2.4.3) Koordinat bawaan p2/p3 dikembalikan + fallback jarak kalau teks prompt tidak cocok
                 (v2.4.2) Prompt Collect dicari lewat teks yang dinormalisasi (mengandung "collect"), bukan harus persis "collect tapes"
                 (v2.4.1) Teleport tiap 3 menit (TRIP_VIA / TRIP_POS) dihapus beserta koordinatnya
                 (v2.4.0) Semua koordinat bawaan p2/p3 dihapus (Collect/Computer dicari lewat teks prompt)
@@ -28,14 +33,17 @@ local player = Players.LocalPlayer
 local COLLECT_TEXT = "collect tapes"
 local COMPUTER_TEXT = "computer" -- teks di ActionText/ObjectText prompt komputer (dipakai cuma buat mode fallback)
 
+local LOCK_RADIUS = 8      -- Record: prompt harus dalam radius ini dari titik yang ditandai
+local TEXT_RADIUS = 30     -- Collect/Computer: prompt yang teksnya cocok harus dalam radius ini dari koordinat
+local FALLBACK_RADIUS = 25 -- Collect/Computer: fallback prompt terdekat kalau teks tidak cocok (prompt Record dikecualikan)
+
 local BUTTONS = {
     shoot = {"Record", "Shoot"},
     add = {"Screen", "Upload", "Add"},
     exit = {"Computer", "Exit"},
 }
 
--- Tidak ada koordinat bawaan. p1 dari tanda manual, p2/p3 dicari lewat teks prompt
--- (pos diisi otomatis di memori setiap kali prompt ketemu).
+-- p1 dari tanda manual (posisi dikunci), p2/p3 koordinat bawaan (posisi tidak berubah).
 local SLOTS = {
     {key = "p1"},
     {key = "p2", pos = Vector3.new(122.0, 3.3, -20.7)},
@@ -111,14 +119,16 @@ end
 local function findMarked()
     local m = cfg.rec
     if not m then return nil end
+    local ref = SLOTS[1].pos
     local best, bs
     for p in pairs(prompts) do
         if p.Enabled and p.Parent and p.ActionText == m.action and p.ObjectText == m.object then
             local pos = promptPos(p)
-            local ref = SLOTS[1].pos
             local d = (pos and ref) and (pos - ref).Magnitude or 0
-            local score = chainScore(p) * 10000 - d
-            if not bs or score > bs then best, bs = p, score end
+            if not ref or d <= LOCK_RADIUS then
+                local score = chainScore(p) * 10000 - d
+                if not bs or score > bs then best, bs = p, score end
+            end
         end
     end
     return best
@@ -145,10 +155,15 @@ local function slotMatch(slot, p)
     return false
 end
 
-local function findPrompt(slot)
+local function nearRecord(pos)
+    local ref = SLOTS[1].pos
+    return ref ~= nil and (pos - ref).Magnitude <= LOCK_RADIUS
+end
+
+local function findPrompt(slot, strict)
     if slot.key == "p1" then
         local mp = findMarked()
-        if mp then slot.pos = promptPos(mp) or slot.pos end
+        if mp and not slot.pos then slot.pos = promptPos(mp) end
         return mp
     end
     local best, bs
@@ -156,21 +171,18 @@ local function findPrompt(slot)
         if p.Enabled and p.Parent and slotMatch(slot, p) then
             local pos = promptPos(p)
             local d = (pos and slot.pos) and (pos - slot.pos).Magnitude or 0
-            if not bs or d < bs then best, bs = p, d end
+            if d <= TEXT_RADIUS and (not bs or d < bs) then best, bs = p, d end
         end
     end
-    if best then
-        slot.pos = promptPos(best) or slot.pos
-        return best
-    end
-    -- fallback gaya v2.3: prompt terdekat dalam 25 stud dari posisi slot
+    if best or strict then return best end
+    -- fallback: prompt terdekat dalam FALLBACK_RADIUS dari posisi slot
     if slot.pos then
         for p in pairs(prompts) do
             if p.Enabled and p.Parent then
                 local pos = promptPos(p)
                 if pos then
                     local d = (pos - slot.pos).Magnitude
-                    if d <= 25 and (not bs or d < bs) then best, bs = p, d end
+                    if d <= FALLBACK_RADIUS and not nearRecord(pos) and (not bs or d < bs) then best, bs = p, d end
                 end
             end
         end
@@ -521,7 +533,6 @@ end
 
 local function goInteract(slot, ready)
     unsit()
-    findPrompt(slot)
     if slot.pos then
         tp(slot.pos)
         task.wait(0.05)
@@ -772,10 +783,12 @@ local function cycle()
     if not running then return end
     if not recordRound() then return end
     if not running then return end
-    if rounds >= minRounds and collectReady() then
+    if rounds < minRounds then
+        setStatus("RECORD: ronde " .. rounds .. "/" .. minRounds .. ", kumpulin tape dulu")
+    elseif collectReady() then
         uploadRound()
     else
-        setStatus("RECORD: ronde " .. rounds .. "/" .. minRounds .. ", kumpulin tape dulu")
+        setStatus("COLLECT: prompt belum ketemu (ronde " .. rounds .. "), lanjut record")
     end
 end
 
@@ -826,7 +839,7 @@ if cfg.rec and type(cfg.rec.pos) == "table" and #cfg.rec.pos == 3 then
     SLOTS[1].pos = Vector3.new(cfg.rec.pos[1], cfg.rec.pos[2], cfg.rec.pos[3])
 end
 
-local VERSION = "v2.4.3"
+local VERSION = "v2.4.5"
 
 local C = {
     bg = Color3.fromRGB(14, 14, 16),
