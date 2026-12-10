@@ -8,8 +8,10 @@
  [+] script   : GUI INSPECTOR
  [+] coded by : Kayl
  [+] created  : 2026-12-02
- [+] version  : 1.1.0
+ [+] version  : 2.0.0
 ]==]
+
+if _G.GuiInspectorCleanup then pcall(_G.GuiInspectorCleanup) end
 
 local Players = game:GetService("Players")
 local UserInputService = game:GetService("UserInputService")
@@ -20,19 +22,27 @@ local GuiService = game:GetService("GuiService")
 local player = Players.LocalPlayer
 local playerGui = player:WaitForChild("PlayerGui")
 
-local COLOR = {
-	bg      = Color3.fromRGB(16, 16, 16),
-	stroke  = Color3.fromRGB(44, 44, 44),
-	panel   = Color3.fromRGB(26, 26, 26),
-	button  = Color3.fromRGB(34, 34, 34),
-	hover   = Color3.fromRGB(50, 50, 50),
-	text    = Color3.fromRGB(235, 235, 235),
-	dim     = Color3.fromRGB(150, 150, 150),
-	onBg    = Color3.fromRGB(240, 240, 240),
-	onText  = Color3.fromRGB(15, 15, 15),
-	good    = Color3.fromRGB(150, 230, 150),
-	bad     = Color3.fromRGB(230, 120, 120),
-	mark    = Color3.fromRGB(255, 70, 70),
+local TITLE = "GUI INSPECTOR"
+local VERSION = "v2.0.0"
+
+local C = {
+	bg = Color3.fromRGB(14, 14, 16),
+	panel = Color3.fromRGB(22, 22, 25),
+	btn = Color3.fromRGB(28, 28, 32),
+	btnHover = Color3.fromRGB(38, 38, 43),
+	pill = Color3.fromRGB(44, 44, 50),
+	pillHover = Color3.fromRGB(60, 60, 68),
+	stroke = Color3.fromRGB(50, 50, 57),
+	strokeHover = Color3.fromRGB(100, 100, 110),
+	text = Color3.fromRGB(236, 236, 240),
+	muted = Color3.fromRGB(140, 140, 150),
+	white = Color3.fromRGB(240, 240, 244),
+	whiteHover = Color3.fromRGB(255, 255, 255),
+	dark = Color3.fromRGB(16, 16, 18),
+	stop = Color3.fromRGB(64, 64, 70),
+	stopHover = Color3.fromRGB(80, 80, 88),
+	ok = Color3.fromRGB(74, 222, 128),
+	introOutline = Color3.fromRGB(0, 0, 0),
 }
 
 local SELL_WORDS = { "sell all", "jual semua", "vender todo", "vender tudo", "sell everything" }
@@ -47,12 +57,20 @@ local OWN = {
 }
 
 local WORLD_HL = "GuiInspectorWorldHL_SCFYL"
+local PART_HL = "GuiInspectorPartHL_SCFYL"
 
 local MAX_ROWS = 150
-local FLOAT_RANGE = 150   -- jarak maksimal UI floating yang dibaca (studs)
-local PROMPT_RADIUS = 60  -- toleransi tap ProximityPrompt (pixel)
+local MAX_LAYERS = 12
+local FLOAT_RANGE = 150
+local PROMPT_RADIUS = 60
+local NEAR_RANGE = 60
+local NEAR_MAX_PARTS = 600
 
-local function create(class, props, parent)
+local ROOT_WIDTH = 300
+local ROOT_POS = UDim2.new(1, -16, 0, 16)
+local LABEL_H = 14
+
+local function mk(class, props, parent)
 	local obj = Instance.new(class)
 	for k, v in pairs(props) do
 		obj[k] = v
@@ -61,294 +79,359 @@ local function create(class, props, parent)
 	return obj
 end
 
-local function round(obj, radius)
-	create("UICorner", { CornerRadius = UDim.new(0, radius) }, obj)
+local function corner(o, r)
+	mk("UICorner", { CornerRadius = UDim.new(0, r) }, o)
 end
 
-local function makeButton(parent, text, position, size)
-	local b = create("TextButton", {
-		AutoButtonColor = false,
-		BackgroundColor3 = COLOR.button,
-		BorderSizePixel = 0,
-		Font = Enum.Font.GothamBold,
-		Text = text,
-		TextColor3 = COLOR.text,
-		TextSize = 12,
-		Position = position,
-		Size = size,
-	}, parent)
-	round(b, 6)
-
-	b.MouseEnter:Connect(function()
-		if not b:GetAttribute("On") then
-			b.BackgroundColor3 = COLOR.hover
-		end
-	end)
-	b.MouseLeave:Connect(function()
-		if not b:GetAttribute("On") then
-			b.BackgroundColor3 = COLOR.button
-		end
-	end)
-	return b
+local function stroke(o)
+	return mk("UIStroke", { Color = C.stroke, Thickness = 1, ApplyStrokeMode = Enum.ApplyStrokeMode.Border }, o)
 end
 
-local function setToggle(btn, on)
-	btn:SetAttribute("On", on)
-	btn.BackgroundColor3 = on and COLOR.onBg or COLOR.button
-	btn.TextColor3 = on and COLOR.onText or COLOR.text
+local function pad(o, v)
+	mk("UIPadding", {
+		PaddingTop = UDim.new(0, v), PaddingBottom = UDim.new(0, v),
+		PaddingLeft = UDim.new(0, v), PaddingRight = UDim.new(0, v),
+	}, o)
+end
+
+local function hover(o, onEnter, onLeave)
+	o.MouseEnter:Connect(onEnter)
+	o.MouseLeave:Connect(onLeave)
+end
+
+local function tw(o, t, props, style, dir)
+	local tween = TweenService:Create(o, TweenInfo.new(t, style or Enum.EasingStyle.Quad, dir or Enum.EasingDirection.Out), props)
+	tween:Play()
+	return tween
+end
+
+local order = 0
+local function nextOrder()
+	order = order + 1
+	return order
+end
+
+local function purge(name)
+	for _, root in ipairs({ playerGui, workspace }) do
+		local old = root:FindFirstChild(name, true)
+		while old do
+			old:Destroy()
+			old = root:FindFirstChild(name, true)
+		end
+	end
 end
 
 for name in pairs(OWN) do
 	local old = playerGui:FindFirstChild(name)
 	if old then old:Destroy() end
 end
+purge(WORLD_HL)
+purge(PART_HL)
 
--- bersihin sisa kotak merah floating dari eksekusi sebelumnya
-for _, root in ipairs({ playerGui, workspace }) do
-	local old = root:FindFirstChild(WORLD_HL, true)
-	while old do
-		old:Destroy()
-		old = root:FindFirstChild(WORLD_HL, true)
+local function parentGui(g)
+	local ok = pcall(function()
+		g.Parent = (gethui and gethui()) or game:GetService("CoreGui")
+	end)
+	if not ok or not g.Parent then
+		g.Parent = playerGui
 	end
 end
 
-local gui = create("ScreenGui", {
+local sg = mk("ScreenGui", {
 	Name = "GuiInspectorGui_SCFYL",
-	DisplayOrder = 999999,
+	DisplayOrder = 999,
 	ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
 	ResetOnSpawn = false,
-}, playerGui)
+})
+parentGui(sg)
 
-local hlGui = create("ScreenGui", {
+local hlGui = mk("ScreenGui", {
 	Name = "GuiInspectorHL_SCFYL",
-	DisplayOrder = 999998,
+	DisplayOrder = 998,
 	IgnoreGuiInset = true,
 	ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
 	ResetOnSpawn = false,
-}, playerGui)
+})
+parentGui(hlGui)
 
-local hl = create("Frame", {
+local hl = mk("Frame", {
 	Active = false,
 	BackgroundTransparency = 1,
 	BorderSizePixel = 0,
 	Visible = false,
 }, hlGui)
-create("UIStroke", { Color = COLOR.mark, Thickness = 2 }, hl)
+mk("UIStroke", { Color = C.ok, Thickness = 2 }, hl)
 
-local WIDTH = 300
-local HEADER = 30
-local FULL_SIZE = UDim2.new(0, WIDTH, 0, 470)
-local MINI_SIZE = UDim2.new(0, WIDTH, 0, HEADER)
-
-local frame = create("Frame", {
-	Name = "Main",
-	Active = true,
-	BackgroundColor3 = COLOR.bg,
+local root = mk("CanvasGroup", {
+	Size = UDim2.fromOffset(ROOT_WIDTH, 0),
+	AutomaticSize = Enum.AutomaticSize.Y,
+	AnchorPoint = Vector2.new(1, 0),
+	Position = UDim2.new(1, -16, 0, 32),
+	BackgroundColor3 = C.bg,
 	BorderSizePixel = 0,
-	ClipsDescendants = true,
+	Active = true,
+	GroupTransparency = 1,
 	Visible = false,
-	Position = UDim2.new(0.05, 0, 0.18, 0),
-	Size = FULL_SIZE,
-}, gui)
-round(frame, 10)
-create("UIStroke", { Color = COLOR.stroke, Thickness = 1 }, frame)
+}, sg)
+corner(root, 10)
+stroke(root)
+pad(root, 8)
+mk("UIListLayout", { Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder }, root)
 
-local header = create("Frame", {
+local header = mk("Frame", {
+	Size = UDim2.new(1, 0, 0, 16),
 	BackgroundTransparency = 1,
-	Size = UDim2.new(1, 0, 0, HEADER),
-}, frame)
+	Active = true,
+	LayoutOrder = nextOrder(),
+}, root)
 
-create("TextLabel", {
+mk("TextLabel", {
+	Size = UDim2.new(1, -56, 1, 0),
 	BackgroundTransparency = 1,
-	Font = Enum.Font.GothamBold,
-	Text = "GUI INSPECTOR",
-	TextColor3 = COLOR.text,
-	TextSize = 12,
+	Text = TITLE .. "  " .. VERSION,
+	TextColor3 = C.muted,
+	Font = Enum.Font.GothamMedium,
+	TextSize = 10,
 	TextXAlignment = Enum.TextXAlignment.Left,
-	Position = UDim2.new(0, 12, 0, 0),
-	Size = UDim2.new(0, 140, 0, HEADER),
 }, header)
 
-local function headerButton(text, xOffset, size)
-	local b = create("TextButton", {
-		AutoButtonColor = false,
+local function headBtn(text, x)
+	local b = mk("TextButton", {
+		Size = UDim2.fromOffset(16, 16),
+		Position = UDim2.new(1, x, 0, 0),
 		BackgroundTransparency = 1,
-		Font = Enum.Font.GothamBold,
 		Text = text,
-		TextColor3 = COLOR.dim,
-		TextSize = size or 15,
-		Position = UDim2.new(1, xOffset, 0, 4),
-		Size = UDim2.new(0, 22, 0, 22),
+		TextColor3 = C.muted,
+		Font = Enum.Font.GothamBold,
+		TextSize = 12,
+		BorderSizePixel = 0,
 	}, header)
-	b.MouseEnter:Connect(function() b.TextColor3 = COLOR.text end)
-	b.MouseLeave:Connect(function()
-		if not b:GetAttribute("On") then
-			b.TextColor3 = COLOR.dim
-		end
-	end)
+	hover(b,
+		function() b.TextColor3 = C.text end,
+		function() b.TextColor3 = b:GetAttribute("On") and C.text or C.muted end)
 	return b
 end
 
-local closeBtn = headerButton("×", -28, 17)
-local miniBtn  = headerButton("–", -50)
-local infoBtn  = headerButton("i", -72, 13)
+local infoBtn = headBtn("i", -52)
+local minBtn = headBtn("-", -34)
+local closeBtn = headBtn("x", -16)
 
-local divider = create("Frame", {
-	BackgroundColor3 = COLOR.stroke,
+local statusBox = mk("Frame", {
+	Size = UDim2.new(1, 0, 0, 24),
+	BackgroundColor3 = C.panel,
 	BorderSizePixel = 0,
-	Position = UDim2.new(0, 0, 0, HEADER),
-	Size = UDim2.new(1, 0, 0, 1),
-}, frame)
+	LayoutOrder = nextOrder(),
+}, root)
+corner(statusBox, 6)
+stroke(statusBox)
 
-local body = create("Frame", {
-	Name = "Body",
-	BackgroundTransparency = 1,
-	Position = UDim2.new(0, 10, 0, HEADER + 8),
-	Size = UDim2.new(1, -20, 1, -(HEADER + 16)),
-}, frame)
-
-local ROW = 28
-
-local pickBtn  = makeButton(body, "PICK", UDim2.new(0, 0, 0, 0), UDim2.new(0, 66, 0, ROW))
-local scanBtn  = makeButton(body, "SCAN", UDim2.new(0, 71, 0, 0), UDim2.new(0, 66, 0, ROW))
-local floatBtn = makeButton(body, "FLOAT", UDim2.new(0, 142, 0, 0), UDim2.new(0, 66, 0, ROW))
-local copyBtn  = makeButton(body, "COPY", UDim2.new(0, 213, 0, 0), UDim2.new(0, 67, 0, ROW))
-
-local filterBox = create("TextBox", {
-	BackgroundColor3 = COLOR.panel,
+local statusDot = mk("Frame", {
+	Size = UDim2.fromOffset(6, 6),
+	Position = UDim2.new(0, 8, 0.5, -3),
+	BackgroundColor3 = C.muted,
 	BorderSizePixel = 0,
-	ClearTextOnFocus = false,
-	Font = Enum.Font.Gotham,
-	PlaceholderText = "Filter SCAN / FLOAT (nama / teks / path)...",
-	PlaceholderColor3 = COLOR.dim,
-	Text = "",
-	TextColor3 = COLOR.text,
-	TextSize = 12,
-	TextXAlignment = Enum.TextXAlignment.Left,
-	Position = UDim2.new(0, 0, 0, 34),
-	Size = UDim2.new(1, 0, 0, ROW),
-}, body)
-round(filterBox, 6)
-create("UIPadding", { PaddingLeft = UDim.new(0, 8) }, filterBox)
+}, statusBox)
+corner(statusDot, 3)
 
-local status = create("TextLabel", {
+local statusLabel = mk("TextLabel", {
+	Size = UDim2.new(1, -24, 1, 0),
+	Position = UDim2.fromOffset(20, 0),
 	BackgroundTransparency = 1,
+	Text = "Ready",
+	TextColor3 = C.text,
 	Font = Enum.Font.Gotham,
-	Text = "Siap. Tekan PICK, SCAN, atau FLOAT",
-	TextColor3 = COLOR.dim,
-	TextSize = 11,
+	TextSize = 10,
 	TextTruncate = Enum.TextTruncate.AtEnd,
 	TextXAlignment = Enum.TextXAlignment.Left,
-	Position = UDim2.new(0, 2, 0, 68),
-	Size = UDim2.new(1, 0, 0, 16),
-}, body)
+}, statusBox)
 
-local listFrame = create("ScrollingFrame", {
+local body = mk("Frame", {
+	Size = UDim2.new(1, 0, 0, 0),
+	AutomaticSize = Enum.AutomaticSize.Y,
+	BackgroundTransparency = 1,
+	LayoutOrder = nextOrder(),
+}, root)
+mk("UIListLayout", { Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder }, body)
+
+local function field(parent, labelText, boxHeight, boxClass)
+	local holder = mk("Frame", {
+		Size = UDim2.new(1, 0, 0, boxHeight + LABEL_H / 2),
+		BackgroundTransparency = 1,
+		LayoutOrder = nextOrder(),
+	}, parent)
+
+	local props = {
+		Position = UDim2.fromOffset(0, LABEL_H / 2),
+		Size = UDim2.new(1, 0, 1, -LABEL_H / 2),
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		ZIndex = 1,
+	}
+	if boxClass == "TextButton" then
+		props.Text = ""
+		props.AutoButtonColor = false
+	end
+	local box = mk(boxClass or "Frame", props, holder)
+	corner(box, 6)
+	local st = stroke(box)
+
+	local lbl = mk("TextLabel", {
+		AnchorPoint = Vector2.new(0.5, 0),
+		Position = UDim2.new(0.5, 0, 0, 0),
+		Size = UDim2.fromOffset(0, LABEL_H),
+		AutomaticSize = Enum.AutomaticSize.X,
+		BackgroundColor3 = C.bg,
+		BorderSizePixel = 0,
+		Text = labelText,
+		TextColor3 = C.muted,
+		Font = Enum.Font.GothamMedium,
+		TextSize = 10,
+		ZIndex = 3,
+	}, holder)
+	mk("UIPadding", { PaddingLeft = UDim.new(0, 5), PaddingRight = UDim.new(0, 5) }, lbl)
+
+	return holder, box, st, lbl
+end
+
+local function scroller(parent)
+	return mk("ScrollingFrame", {
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		ScrollBarThickness = 2,
+		ScrollBarImageColor3 = C.muted,
+		AutomaticCanvasSize = Enum.AutomaticSize.Y,
+		CanvasSize = UDim2.new(0, 0, 0, 0),
+		Position = UDim2.fromOffset(6, 9),
+		Size = UDim2.new(1, -12, 1, -15),
+	}, parent)
+end
+
+local toolbar = mk("Frame", {
+	Size = UDim2.new(1, 0, 0, 52),
+	BackgroundTransparency = 1,
+	LayoutOrder = nextOrder(),
+}, body)
+mk("UIGridLayout", {
+	CellSize = UDim2.new(1 / 3, -3, 0, 24),
+	CellPadding = UDim2.fromOffset(4, 4),
+	SortOrder = Enum.SortOrder.LayoutOrder,
+}, toolbar)
+
+local function setToggle(btn, on)
+	btn:SetAttribute("On", on)
+	btn.BackgroundColor3 = on and C.white or C.pill
+	btn.TextColor3 = on and C.dark or C.text
+end
+
+local function toolBtn(text)
+	local b = mk("TextButton", {
+		AutoButtonColor = false,
+		BackgroundColor3 = C.pill,
+		BorderSizePixel = 0,
+		Font = Enum.Font.GothamBold,
+		Text = text,
+		TextColor3 = C.text,
+		TextSize = 10,
+		LayoutOrder = nextOrder(),
+	}, toolbar)
+	corner(b, 5)
+	hover(b,
+		function() if not b:GetAttribute("On") then b.BackgroundColor3 = C.pillHover end end,
+		function() if not b:GetAttribute("On") then b.BackgroundColor3 = C.pill end end)
+	return b
+end
+
+local pickBtn = toolBtn("PICK")
+local partBtn = toolBtn("PART")
+local nearBtn = toolBtn("NEAR")
+local scanBtn = toolBtn("SCAN")
+local floatBtn = toolBtn("FLOAT")
+local copyBtn = toolBtn("COPY")
+
+local _, filterField = field(body, "Filter", 34)
+local filterBox = mk("TextBox", {
+	AnchorPoint = Vector2.new(0.5, 0.5),
+	Position = UDim2.new(0.5, 0, 0.5, 3),
+	Size = UDim2.new(1, -16, 0, 20),
 	BackgroundTransparency = 1,
 	BorderSizePixel = 0,
-	ScrollBarThickness = 2,
-	ScrollBarImageColor3 = COLOR.dim,
-	AutomaticCanvasSize = Enum.AutomaticSize.Y,
-	CanvasSize = UDim2.new(0, 0, 0, 0),
-	Position = UDim2.new(0, 0, 0, 88),
-	Size = UDim2.new(1, 0, 0, 150),
-}, body)
-create("UIListLayout", {
-	Padding = UDim.new(0, 3),
-	SortOrder = Enum.SortOrder.LayoutOrder,
-}, listFrame)
+	ClearTextOnFocus = false,
+	ClipsDescendants = true,
+	Font = Enum.Font.Gotham,
+	PlaceholderText = "name / text / path",
+	PlaceholderColor3 = C.muted,
+	Text = "",
+	TextColor3 = C.text,
+	TextSize = 10,
+	TextXAlignment = Enum.TextXAlignment.Left,
+}, filterField)
 
-local detailFrame = create("ScrollingFrame", {
-	BackgroundColor3 = COLOR.panel,
-	BorderSizePixel = 0,
-	ScrollBarThickness = 2,
-	ScrollBarImageColor3 = COLOR.dim,
-	AutomaticCanvasSize = Enum.AutomaticSize.Y,
-	CanvasSize = UDim2.new(0, 0, 0, 0),
-	Position = UDim2.new(0, 0, 0, 244),
-	Size = UDim2.new(1, 0, 1, -244),
-}, body)
-round(detailFrame, 6)
+local _, resultsBox = field(body, "Results", 126)
+local listFrame = scroller(resultsBox)
+mk("UIListLayout", { Padding = UDim.new(0, 3), SortOrder = Enum.SortOrder.LayoutOrder }, listFrame)
 
-local EMPTY_DETAIL = "Belum ada yang dipilih.\nTekan PICK lalu tap UI, atau SCAN / FLOAT."
+local _, detailBox = field(body, "Detail", 150)
+local detailFrame = scroller(detailBox)
 
-local detailLabel = create("TextLabel", {
+local EMPTY_DETAIL = "Nothing selected.\nPress PICK or PART and tap, or use SCAN / FLOAT / NEAR."
+
+local detailLabel = mk("TextLabel", {
 	BackgroundTransparency = 1,
 	Font = Enum.Font.Gotham,
 	RichText = true,
 	Text = EMPTY_DETAIL,
-	TextColor3 = COLOR.dim,
-	TextSize = 11,
+	TextColor3 = C.muted,
+	TextSize = 10,
 	TextWrapped = true,
 	TextXAlignment = Enum.TextXAlignment.Left,
 	TextYAlignment = Enum.TextYAlignment.Top,
 	AutomaticSize = Enum.AutomaticSize.Y,
-	Position = UDim2.new(0, 8, 0, 6),
-	Size = UDim2.new(1, -20, 0, 0),
+	Size = UDim2.new(1, -6, 0, 0),
 }, detailFrame)
 
 local INFO = {
-	{ "PICK", "Tekan PICK lalu tap satu elemen UI di layar, termasuk UI floating. Setelah satu tap, mode PICK mati sendiri. Tap-nya tetap diterusin ke game, jadi tombolnya ikut kepencet. Daftar di bawah nunjukin UI layar dulu, lalu UI floating dari yang terdekat." },
-	{ "SCAN", "Nampilin semua tombol dan label angka x/y yang lagi tampil di PlayerGui. Tiga baris paling atas nunjukin apa yang bakal ketemu otomatis oleh script mining: SELL ALL, X BTN, dan BACKPACK. OK = ketemu, NO = belum." },
-	{ "FLOAT", "Nampilin UI yang melayang di dunia game: BillboardGui, SurfaceGui, dan ProximityPrompt, dari yang terdekat. Cara paling gampang kalau tap PICK meleset." },
-	{ "Filter", "Ketik kata kunci buat nyempitin hasil SCAN atau FLOAT, berdasarkan nama, teks, atau path." },
-	{ "Daftar", "Tap satu baris buat milih elemennya. Elemen yang dipilih dikasih kotak merah." },
-	{ "Detail", "Nama, Jenis, Class, Teks, dan Path elemen yang dipilih. Akar simpan nunjukin Path simpan dihitung dari PlayerGui atau Workspace. Di Workspace banyak objek bernama sama, jadi path-nya bisa nunjuk ke objek lain." },
-	{ "COPY", "Salin detail elemen yang dipilih ke clipboard." },
+	{ "PICK", "Press PICK then tap any UI element, including floating UI. PICK turns off after one tap. The tap still goes through to the game, so the button gets pressed too. The list shows screen UI first, then floating UI nearest first." },
+	{ "PART", "Press PART then tap anything in the 3D world. Every part under your finger is listed front to back, so you can see its name, full path, position, size and more. PART turns off after one tap." },
+	{ "NEAR", string.format("Lists the parts around you (within %d studs), nearest first. Use Filter to search by name or path.", NEAR_RANGE) },
+	{ "SCAN", "Shows every button and x/y number label currently visible in PlayerGui. The top three rows show what a mining script would find on its own: SELL ALL, X BTN and BACKPACK. OK = found, NO = not yet." },
+	{ "FLOAT", "Shows floating UI in the world: BillboardGui, SurfaceGui and ProximityPrompt, nearest first. Easiest when PICK misses." },
+	{ "Filter", "Type a keyword to narrow SCAN, FLOAT or NEAR results by name, text or path." },
+	{ "List", "Tap a row to select it. The selected item gets a green highlight." },
+	{ "Detail", "Name, kind, class, text and path of the selected item. Parts also show position, size, material, color and more. Save root says whether the save path counts from PlayerGui or Workspace. Workspace often has many objects with the same name, so a path can point to a different one." },
+	{ "COPY", "Copies the selected item's details to the clipboard." },
 }
 
-local infoView = create("ScrollingFrame", {
-	Name = "Info",
-	BackgroundTransparency = 1,
-	BorderSizePixel = 0,
-	Visible = false,
-	ScrollBarThickness = 2,
-	ScrollBarImageColor3 = COLOR.dim,
-	AutomaticCanvasSize = Enum.AutomaticSize.Y,
-	CanvasSize = UDim2.new(0, 0, 0, 0),
-	Position = body.Position,
-	Size = UDim2.new(1, -20, 1, -(HEADER + 16 + 24)),
-}, frame)
-create("UIListLayout", {
-	Padding = UDim.new(0, 8),
-	SortOrder = Enum.SortOrder.LayoutOrder,
-}, infoView)
+local infoHolder, infoBox = field(root, "Info", 380)
+infoHolder.Visible = false
+local infoView = scroller(infoBox)
+mk("UIListLayout", { Padding = UDim.new(0, 8), SortOrder = Enum.SortOrder.LayoutOrder }, infoView)
 
 for i, entry in ipairs(INFO) do
-	create("TextLabel", {
+	mk("TextLabel", {
 		BackgroundTransparency = 1,
 		Font = Enum.Font.Gotham,
 		RichText = true,
-		Text = string.format('<b><font color="#EBEBEB">%s</font></b>\n%s', entry[1], entry[2]),
-		TextColor3 = COLOR.dim,
-		TextSize = 11,
+		Text = string.format('<b><font color="#ECECF0">%s</font></b>\n%s', entry[1], entry[2]),
+		TextColor3 = C.muted,
+		TextSize = 10,
 		TextWrapped = true,
 		TextXAlignment = Enum.TextXAlignment.Left,
 		TextYAlignment = Enum.TextYAlignment.Top,
 		AutomaticSize = Enum.AutomaticSize.Y,
 		LayoutOrder = i,
-		Size = UDim2.new(1, -8, 0, 0),
+		Size = UDim2.new(1, -6, 0, 0),
 	}, infoView)
 end
 
-local footerLine = create("Frame", {
-	BackgroundColor3 = COLOR.stroke,
-	BorderSizePixel = 0,
-	Visible = false,
-	Position = UDim2.new(0, 0, 1, -26),
-	Size = UDim2.new(1, 0, 0, 1),
-}, frame)
-
-local footer = create("TextLabel", {
+mk("TextLabel", {
 	BackgroundTransparency = 1,
 	Font = Enum.Font.GothamMedium,
 	Text = "Script by Kayl",
-	TextColor3 = COLOR.dim,
+	TextColor3 = C.muted,
 	TextSize = 10,
-	Visible = false,
-	Position = UDim2.new(0, 0, 1, -25),
-	Size = UDim2.new(1, 0, 0, 24),
-}, frame)
+	LayoutOrder = #INFO + 1,
+	Size = UDim2.new(1, -6, 0, 16),
+}, infoView)
 
 local connections = {}
 local function track(conn)
@@ -359,25 +442,25 @@ end
 do
 	local dragging, dragStart, startPos
 
-	header.InputBegan:Connect(function(input)
+	track(header.InputBegan:Connect(function(input)
 		if input.UserInputType == Enum.UserInputType.MouseButton1
 			or input.UserInputType == Enum.UserInputType.Touch then
 			dragging = true
 			dragStart = input.Position
-			startPos = frame.Position
+			startPos = root.Position
 			input.Changed:Connect(function()
 				if input.UserInputState == Enum.UserInputState.End then
 					dragging = false
 				end
 			end)
 		end
-	end)
+	end))
 
 	track(UserInputService.InputChanged:Connect(function(input)
 		if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement
 			or input.UserInputType == Enum.UserInputType.Touch) then
 			local delta = input.Position - dragStart
-			frame.Position = UDim2.new(
+			root.Position = UDim2.new(
 				startPos.X.Scale, startPos.X.Offset + delta.X,
 				startPos.Y.Scale, startPos.Y.Offset + delta.Y
 			)
@@ -388,19 +471,25 @@ end
 local minimized = false
 local showingInfo = false
 local picking = false
+local partPicking = false
 local mode = "layers"
 local selected = nil
 local selectedLayers = nil
 local detailPlain = ""
 local rows = {}
 local worldHL = nil
+local partHL = nil
 
 local function setStatus(text)
-	status.Text = text
+	statusLabel.Text = text
+end
+
+local function syncDot()
+	statusDot.BackgroundColor3 = (picking or partPicking) and C.ok or C.muted
 end
 
 local function isOwn(obj)
-	if obj.Name == WORLD_HL then
+	if obj.Name == WORLD_HL or obj.Name == PART_HL then
 		return true
 	end
 	local screen = obj:FindFirstAncestorWhichIsA("ScreenGui")
@@ -427,7 +516,6 @@ local function parseBag(label)
 	return nil
 end
 
--- BillboardGui / SurfaceGui tempat elemen itu berada (nil kalau UI layar biasa)
 local function worldContainer(obj)
 	return obj:FindFirstAncestorWhichIsA("BillboardGui")
 		or obj:FindFirstAncestorWhichIsA("SurfaceGui")
@@ -472,7 +560,6 @@ local function textOf(obj)
 	return ""
 end
 
--- hasil: daftar nama, dan akarnya ("PlayerGui" atau "Workspace")
 local function guiPath(obj)
 	local names = {}
 	local cur = obj
@@ -547,8 +634,8 @@ local function findSellButton()
 	return nil
 end
 
-local function findCloseButton(root)
-	for _, d in ipairs(root:GetDescendants()) do
+local function findCloseButton(rootObj)
+	for _, d in ipairs(rootObj:GetDescendants()) do
 		if d:IsA("GuiButton") and not isOwn(d) and isShown(d) then
 			if table.find(CLOSE_TEXTS, buttonText(d)) or table.find(CLOSE_NAMES, d.Name:lower()) then
 				return d
@@ -585,10 +672,6 @@ local function rolesOf(obj)
 	return table.concat(roles, ", ")
 end
 
-----------------------------------------------------------------------
--- UI FLOATING (BillboardGui, SurfaceGui, ProximityPrompt)
-----------------------------------------------------------------------
-
 local function adorneeOf(container)
 	if container:IsA("ProximityPrompt") then
 		return container.Parent
@@ -613,8 +696,8 @@ end
 local function floatingContainers()
 	local camPos = workspace.CurrentCamera.CFrame.Position
 	local list = {}
-	for _, root in ipairs({ playerGui, workspace }) do
-		for _, d in ipairs(root:GetDescendants()) do
+	for _, r in ipairs({ playerGui, workspace }) do
+		for _, d in ipairs(r:GetDescendants()) do
 			local isPrompt = d:IsA("ProximityPrompt")
 			if (isPrompt or d:IsA("BillboardGui") or d:IsA("SurfaceGui")) and d.Enabled then
 				local a = adorneeOf(d)
@@ -638,7 +721,6 @@ local function floatingContainers()
 	return list
 end
 
--- posisi pojok kiri atas BillboardGui di layar (perkiraan)
 local function billboardTopLeft(bb, pos)
 	local cam = workspace.CurrentCamera
 	local cf = cam.CFrame
@@ -664,13 +746,12 @@ local function billboardTopLeft(bb, pos)
 	)
 end
 
--- cek apakah garis dari kamera kena sisi part tempat SurfaceGui nempel
-local function surfaceHit(sg, ray)
-	local part = adorneeOf(sg)
+local function surfaceHit(sgui, ray)
+	local part = adorneeOf(sgui)
 	if not part:IsA("BasePart") then
 		return false
 	end
-	local normal = Vector3.FromNormalId(sg.Face)
+	local normal = Vector3.FromNormalId(sgui.Face)
 	local origin = part.CFrame:PointToObjectSpace(ray.Origin)
 	local dir = part.CFrame:VectorToObjectSpace(ray.Direction)
 	local half = part.Size / 2
@@ -728,7 +809,6 @@ local function floatingAt(vx, vy)
 						end
 					end
 				end
-				-- yang paling kecil (paling spesifik) di atas
 				table.sort(found, function(a, b)
 					return area(a) < area(b)
 				end)
@@ -741,7 +821,28 @@ local function floatingAt(vx, vy)
 	return hits
 end
 
-----------------------------------------------------------------------
+local function partsAt(vx, vy)
+	local cam = workspace.CurrentCamera
+	local ray = cam:ViewportPointToRay(vx, vy)
+	local ignore = {}
+	if player.Character then
+		table.insert(ignore, player.Character)
+	end
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Exclude
+
+	local list = {}
+	for _ = 1, MAX_LAYERS do
+		params.FilterDescendantsInstances = ignore
+		local res = workspace:Raycast(ray.Origin, ray.Direction * 2000, params)
+		if not res or not res.Instance then
+			break
+		end
+		table.insert(list, res.Instance)
+		table.insert(ignore, res.Instance)
+	end
+	return list
+end
 
 local function pickButtonFrom(list)
 	for _, obj in ipairs(list) do
@@ -775,7 +876,6 @@ end
 local function guiAtPoint(x, y)
 	local list = {}
 	for _, obj in ipairs(playerGui:GetGuiObjectsAtPosition(x, y)) do
-		-- UI floating ditangani terpisah lewat floatingAt
 		if obj:FindFirstAncestorWhichIsA("ScreenGui") and not worldContainer(obj) then
 			table.insert(list, obj)
 		end
@@ -783,8 +883,7 @@ local function guiAtPoint(x, y)
 	return list
 end
 
--- hasil: daftar UI layar, daftar UI floating
-local function guiAtInput(input)
+local function inputPoint(input)
 	local inset = GuiService:GetGuiInset()
 	local x, y
 	if input.UserInputType == Enum.UserInputType.MouseButton1 then
@@ -793,7 +892,10 @@ local function guiAtInput(input)
 	else
 		x, y = input.Position.X, input.Position.Y
 	end
+	return x, y, inset
+end
 
+local function guiAtInput(x, y, inset)
 	local screenHits = guiAtPoint(x, y)
 	local floatHits = floatingAt(x + inset.X, y + inset.Y)
 
@@ -808,13 +910,40 @@ local function guiAtInput(input)
 	return screenHits, floatHits
 end
 
+local function insideRoot(x, y)
+	if not root.Visible then
+		return false
+	end
+	local p, s = root.AbsolutePosition, root.AbsoluteSize
+	return x >= p.X and x <= p.X + s.X and y >= p.Y and y <= p.Y + s.Y
+end
+
 local function esc(s)
 	return (tostring(s):gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;"))
+end
+
+local function num(v)
+	return tostring(math.floor(v * 10 + 0.5) / 10)
+end
+
+local function vec(v)
+	return string.format("Vector3.new(%s, %s, %s)", num(v.X), num(v.Y), num(v.Z))
+end
+
+local function rgb(c)
+	return string.format("Color3.fromRGB(%d, %d, %d)",
+		math.floor(c.R * 255 + 0.5), math.floor(c.G * 255 + 0.5), math.floor(c.B * 255 + 0.5))
 end
 
 local function kindOf(obj)
 	if obj:IsA("ProximityPrompt") then
 		return "Floating (ProximityPrompt)"
+	end
+	if obj:IsA("Terrain") then
+		return "Terrain (Workspace)"
+	end
+	if obj:IsA("BasePart") then
+		return "Part (Workspace)"
 	end
 	local c = worldContainer(obj)
 	if c then
@@ -823,7 +952,66 @@ local function kindOf(obj)
 	return "UI layar"
 end
 
+local function render(fields)
+	local rich, plain = {}, {}
+	for _, f in ipairs(fields) do
+		table.insert(rich, string.format('<b><font color="#ECECF0">%s</font></b>  %s', esc(f[1]), esc(f[2])))
+		table.insert(plain, f[1] .. ": " .. f[2])
+	end
+	return table.concat(rich, "\n"), table.concat(plain, "\n")
+end
+
+local function buildPartDetails(part)
+	local fields = {}
+	local function add(label, value)
+		table.insert(fields, { label, tostring(value) })
+	end
+
+	local names, rootName = guiPath(part)
+	add("Nama", part.Name)
+	add("Jenis", kindOf(part))
+	add("Class", part.ClassName)
+	add("Path", pathString(part))
+	add("Path simpan", names and listLiteral(names) or "-")
+	add("Akar simpan", rootName or "-")
+	add("Induk", part.Parent and pathString(part.Parent) or "-")
+
+	local model = part:FindFirstAncestorWhichIsA("Model")
+	add("Model", model and pathString(model) or "-")
+
+	add("Posisi", vec(part.Position))
+	add("Ukuran", vec(part.Size))
+	add("Material", part.Material.Name)
+	add("Warna", rgb(part.Color))
+	add("Transparan", num(part.Transparency))
+	add("Anchored", part.Anchored and "ya" or "tidak")
+	add("CanCollide", part.CanCollide and "ya" or "tidak")
+	add("Jumlah anak", #part:GetChildren())
+
+	local prompts, clicks = {}, 0
+	for _, d in ipairs(part:GetDescendants()) do
+		if d:IsA("ProximityPrompt") and #prompts < 3 then
+			table.insert(prompts, string.format("%s | %s", d.ActionText, d.ObjectText))
+		elseif d:IsA("ClickDetector") then
+			clicks = clicks + 1
+		end
+	end
+	add("Prompt", #prompts > 0 and table.concat(prompts, "; ") or "-")
+	add("ClickDetector", clicks > 0 and (clicks .. " buah") or "-")
+
+	local cam = workspace.CurrentCamera
+	if cam then
+		add("Jarak", string.format("%d studs", math.floor((part.Position - cam.CFrame.Position).Magnitude)))
+	end
+
+	return render(fields)
+end
+
 local function buildDetails(obj)
+	if obj:IsA("BasePart") then
+		return buildPartDetails(obj)
+	end
+
 	local fields = {}
 	local function add(label, value)
 		table.insert(fields, { label, tostring(value) })
@@ -878,12 +1066,7 @@ local function buildDetails(obj)
 		end
 	end
 
-	local rich, plain = {}, {}
-	for _, f in ipairs(fields) do
-		table.insert(rich, string.format('<b><font color="#EBEBEB">%s</font></b>  %s', esc(f[1]), esc(f[2])))
-		table.insert(plain, f[1] .. ": " .. f[2])
-	end
-	return table.concat(rich, "\n"), table.concat(plain, "\n")
+	return render(fields)
 end
 
 local function refreshDetails()
@@ -904,24 +1087,44 @@ local function hideWorldHL()
 	end
 end
 
--- kotak merah ditaruh langsung di dalam BillboardGui / SurfaceGui
+local function hidePartHL()
+	if partHL then
+		partHL:Destroy()
+		partHL = nil
+	end
+end
+
 local function showWorldHL(container, obj)
 	if not worldHL or worldHL.Parent ~= container then
 		hideWorldHL()
-		worldHL = create("Frame", {
+		worldHL = mk("Frame", {
 			Name = WORLD_HL,
 			Active = false,
 			BackgroundTransparency = 1,
 			BorderSizePixel = 0,
 			ZIndex = 10000,
 		}, container)
-		create("UIStroke", { Color = COLOR.mark, Thickness = 3 }, worldHL)
+		mk("UIStroke", { Color = C.ok, Thickness = 3 }, worldHL)
 	end
-	-- dimasukin 3px biar garisnya nggak kepotong pinggir canvas
 	local pos = obj.AbsolutePosition
 	local size = obj.AbsoluteSize
 	worldHL.Position = UDim2.fromOffset(pos.X + 3, pos.Y + 3)
 	worldHL.Size = UDim2.fromOffset(math.max(size.X - 6, 2), math.max(size.Y - 6, 2))
+end
+
+local function showPartHL(part)
+	if not partHL or not partHL.Parent then
+		partHL = mk("SelectionBox", {
+			Name = PART_HL,
+			Color3 = C.ok,
+			SurfaceColor3 = C.ok,
+			SurfaceTransparency = 0.85,
+			LineThickness = 0.04,
+		}, workspace)
+	end
+	pcall(function()
+		partHL.Adornee = part
+	end)
 end
 
 local function showHighlight()
@@ -929,8 +1132,17 @@ local function showHighlight()
 	if minimized or not obj or not obj.Parent then
 		hl.Visible = false
 		hideWorldHL()
+		hidePartHL()
 		return
 	end
+
+	if obj:IsA("BasePart") then
+		hl.Visible = false
+		hideWorldHL()
+		showPartHL(obj)
+		return
+	end
+	hidePartHL()
 
 	if obj:IsA("ProximityPrompt") then
 		hideWorldHL()
@@ -974,8 +1186,8 @@ end
 local function markRows()
 	for _, r in ipairs(rows) do
 		local on = r.obj ~= nil and r.obj == selected
-		r.btn.BackgroundColor3 = on and COLOR.onBg or COLOR.panel
-		r.btn.TextColor3 = on and COLOR.onText or r.color
+		r.btn.BackgroundColor3 = on and C.white or C.panel
+		r.btn.TextColor3 = on and C.dark or r.color
 	end
 end
 
@@ -989,23 +1201,23 @@ local function clearRows()
 end
 
 local function addRow(text, obj, color, layers)
-	local b = create("TextButton", {
+	local b = mk("TextButton", {
 		AutoButtonColor = false,
-		BackgroundColor3 = COLOR.panel,
+		BackgroundColor3 = C.panel,
 		BorderSizePixel = 0,
-		Font = Enum.Font.Code,
+		Font = Enum.Font.Gotham,
 		Text = text,
-		TextColor3 = color or COLOR.text,
-		TextSize = 11,
+		TextColor3 = color or C.text,
+		TextSize = 10,
 		TextTruncate = Enum.TextTruncate.AtEnd,
 		TextXAlignment = Enum.TextXAlignment.Left,
 		LayoutOrder = #rows + 1,
 		Size = UDim2.new(1, -6, 0, 22),
 	}, listFrame)
-	round(b, 4)
-	create("UIPadding", { PaddingLeft = UDim.new(0, 6), PaddingRight = UDim.new(0, 6) }, b)
+	corner(b, 4)
+	mk("UIPadding", { PaddingLeft = UDim.new(0, 6), PaddingRight = UDim.new(0, 6) }, b)
 
-	table.insert(rows, { btn = b, obj = obj, color = color or COLOR.text })
+	table.insert(rows, { btn = b, obj = obj, color = color or C.text })
 
 	b.MouseButton1Click:Connect(function()
 		if obj then
@@ -1032,7 +1244,7 @@ local function fillLayers(layers)
 		local tag = (obj:IsA("ProximityPrompt") or worldContainer(obj)) and "~" or ""
 		addRow(string.format("%d %s%s | %s%s", i, tag, obj.ClassName, obj.Name, t ~= "" and (" | " .. t) or ""), obj, nil, layers)
 	end
-	setStatus(string.format("%d lapisan di titik itu (~ = floating)", #layers))
+	setStatus(string.format("%d layers at that point (~ = floating)", #layers))
 end
 
 local function runScan()
@@ -1046,9 +1258,9 @@ local function runScan()
 
 	local function auto(label, obj)
 		if obj then
-			addRow("OK " .. label .. " | " .. obj.Name, obj, COLOR.good)
+			addRow("OK " .. label .. " | " .. obj.Name, obj, C.ok)
 		else
-			addRow("NO " .. label .. " | belum ketemu", nil, COLOR.bad)
+			addRow("NO " .. label .. " | not found", nil, C.muted)
 		end
 	end
 	auto("SELL ALL", sell)
@@ -1089,11 +1301,11 @@ local function runScan()
 		if i > MAX_ROWS then
 			break
 		end
-		addRow(f.label, f.obj, f.role and COLOR.good or nil)
+		addRow(f.label, f.obj, f.role and C.ok or nil)
 	end
 
 	markRows()
-	setStatus(string.format("%d tombol / label tampil", #found))
+	setStatus(string.format("%d buttons / labels shown", #found))
 end
 
 local function runFloat()
@@ -1109,7 +1321,7 @@ local function runFloat()
 			total = total + 1
 			if total <= MAX_ROWS then
 				local isBag = obj:IsA("TextLabel") and parseBag(obj)
-				addRow(label, obj, isBag and COLOR.good or nil)
+				addRow(label, obj, isBag and C.ok or nil)
 			end
 		end
 	end
@@ -1130,32 +1342,87 @@ local function runFloat()
 	end
 
 	markRows()
-	setStatus(string.format("%d UI floating (jarak dalam studs)", total))
+	setStatus(string.format("%d floating UI (distance in studs)", total))
 end
 
-local function setPicking(on)
-	picking = on
-	setToggle(pickBtn, on)
-	pickBtn.Text = on and "TAP..." or "PICK"
-	if on then
-		setStatus("Tap elemen UI di layar")
+local function runNear()
+	clearRows()
+	local filter = string.lower(filterBox.Text)
+
+	local r = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
+	local center = r and r.Position or workspace.CurrentCamera.CFrame.Position
+
+	local params = OverlapParams.new()
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	params.FilterDescendantsInstances = player.Character and { player.Character } or {}
+	params.MaxParts = NEAR_MAX_PARTS
+
+	local found = {}
+	for _, p in ipairs(workspace:GetPartBoundsInRadius(center, NEAR_RANGE, params)) do
+		local d = (p.Position - center).Magnitude
+		local label = string.format("[%dm] %s | %s", math.floor(d), p.Name, p.Parent and p.Parent.Name or "")
+		local hay = string.lower(label .. " " .. pathString(p))
+		if filter == "" or string.find(hay, filter, 1, true) then
+			table.insert(found, { label = label, obj = p, dist = d })
+		end
+	end
+
+	table.sort(found, function(a, b)
+		return a.dist < b.dist
+	end)
+
+	for i, f in ipairs(found) do
+		if i > MAX_ROWS then
+			break
+		end
+		addRow(f.label, f.obj)
+	end
+
+	markRows()
+	setStatus(string.format("%d parts within %d studs", #found, NEAR_RANGE))
+end
+
+local function setPickMode(kind)
+	picking = kind == "ui"
+	partPicking = kind == "part"
+
+	setToggle(pickBtn, picking)
+	pickBtn.Text = picking and "TAP..." or "PICK"
+	setToggle(partBtn, partPicking)
+	partBtn.Text = partPicking and "TAP..." or "PART"
+	syncDot()
+
+	if picking then
+		setStatus("Tap a UI element")
+	elseif partPicking then
+		setStatus("Tap a part in the world")
 	end
 end
 
 pickBtn.MouseButton1Click:Connect(function()
-	setPicking(not picking)
+	setPickMode(not picking and "ui" or nil)
+end)
+
+partBtn.MouseButton1Click:Connect(function()
+	setPickMode(not partPicking and "part" or nil)
 end)
 
 scanBtn.MouseButton1Click:Connect(function()
-	setPicking(false)
+	setPickMode(nil)
 	mode = "scan"
 	runScan()
 end)
 
 floatBtn.MouseButton1Click:Connect(function()
-	setPicking(false)
+	setPickMode(nil)
 	mode = "float"
 	runFloat()
+end)
+
+nearBtn.MouseButton1Click:Connect(function()
+	setPickMode(nil)
+	mode = "near"
+	runNear()
 end)
 
 filterBox:GetPropertyChangedSignal("Text"):Connect(function()
@@ -1163,25 +1430,27 @@ filterBox:GetPropertyChangedSignal("Text"):Connect(function()
 		runScan()
 	elseif mode == "float" then
 		runFloat()
+	elseif mode == "near" then
+		runNear()
 	end
 end)
 
 copyBtn.MouseButton1Click:Connect(function()
 	if detailPlain == "" then
-		setStatus("Belum ada yang dipilih")
+		setStatus("Nothing selected")
 		return
 	end
 	if typeof(setclipboard) == "function" then
 		pcall(setclipboard, detailPlain)
-		setStatus("Detail disalin ke clipboard")
+		setStatus("Details copied")
 	else
 		print(detailPlain)
-		setStatus("setclipboard gak ada, detail ditampilin di console")
+		setStatus("No setclipboard, printed to console")
 	end
 end)
 
 track(UserInputService.InputBegan:Connect(function(input)
-	if not picking then
+	if not picking and not partPicking then
 		return
 	end
 	if input.UserInputType ~= Enum.UserInputType.MouseButton1
@@ -1189,9 +1458,28 @@ track(UserInputService.InputBegan:Connect(function(input)
 		return
 	end
 
-	local screenHits, floatHits = guiAtInput(input)
+	local x, y, inset = inputPoint(input)
+	if insideRoot(x, y) then
+		return
+	end
+
+	if partPicking then
+		local parts = partsAt(x + inset.X, y + inset.Y)
+		if #parts == 0 then
+			setStatus("No part there, try NEAR")
+			return
+		end
+		setPickMode(nil)
+		mode = "layers"
+		fillLayers(parts)
+		setStatus(string.format("%d parts at that point", #parts))
+		selectObj(parts[1], parts)
+		return
+	end
+
+	local screenHits, floatHits = guiAtInput(x, y, inset)
 	for _, obj in ipairs(screenHits) do
-		if obj:IsDescendantOf(gui) then
+		if obj:IsDescendantOf(sg) then
 			return
 		end
 	end
@@ -1207,38 +1495,35 @@ track(UserInputService.InputBegan:Connect(function(input)
 	end
 
 	if #layers == 0 then
-		setStatus("Nggak ada UI di titik itu, coba FLOAT")
+		setStatus("No UI there, try FLOAT")
 		return
 	end
 
-	setPicking(false)
+	setPickMode(nil)
 	mode = "layers"
 	fillLayers(layers)
 	selectObj(layers[1], layers)
 end))
 
 task.spawn(function()
-	while gui.Parent do
+	while sg.Parent do
 		task.wait(0.15)
-		if not gui.Parent then
+		if not sg.Parent then
 			break
 		end
 		showHighlight()
 	end
 	hideWorldHL()
+	hidePartHL()
 end)
 
 local function refreshView()
 	body.Visible = not minimized and not showingInfo
-	infoView.Visible = not minimized and showingInfo
-	footer.Visible = not minimized and showingInfo
-	footerLine.Visible = not minimized and showingInfo
-	divider.Visible = not minimized
-	frame.Size = minimized and MINI_SIZE or FULL_SIZE
+	infoHolder.Visible = not minimized and showingInfo
 
 	infoBtn:SetAttribute("On", showingInfo)
-	infoBtn.TextColor3 = showingInfo and COLOR.text or COLOR.dim
-	miniBtn.Text = minimized and "+" or "–"
+	infoBtn.TextColor3 = showingInfo and C.text or C.muted
+	minBtn.Text = minimized and "+" or "-"
 	showHighlight()
 end
 
@@ -1248,71 +1533,104 @@ infoBtn.MouseButton1Click:Connect(function()
 	refreshView()
 end)
 
-miniBtn.MouseButton1Click:Connect(function()
+minBtn.MouseButton1Click:Connect(function()
 	minimized = not minimized
 	refreshView()
 end)
 
-closeBtn.MouseButton1Click:Connect(function()
+local function cleanup()
 	picking = false
+	partPicking = false
 	selected = nil
 	for _, conn in ipairs(connections) do
-		conn:Disconnect()
+		pcall(function() conn:Disconnect() end)
 	end
 	hideWorldHL()
-	hlGui:Destroy()
-	gui:Destroy()
-end)
+	hidePartHL()
+	pcall(function() hlGui:Destroy() end)
+	pcall(function() sg:Destroy() end)
+	_G.GuiInspectorCleanup = nil
+end
+_G.GuiInspectorCleanup = cleanup
+
+closeBtn.MouseButton1Click:Connect(cleanup)
 
 pcall(function()
 	StarterGui:SetCore("SendNotification", {
-		Title = "SCF-YL",
+		Title = TITLE,
 		Text = "by Kayl",
-		Duration = 5,
+		Duration = 4,
 	})
 end)
 
 task.spawn(function()
-	local introGui = create("ScreenGui", {
-		Name = "GuiInspectorIntro_SCFYL",
-		DisplayOrder = 1000000,
-		IgnoreGuiInset = true,
-		ResetOnSpawn = false,
-		ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
-	}, playerGui)
+	pcall(function()
+		local intro = mk("Frame", {
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Position = UDim2.new(0.5, 0, 0.4, 0),
+			Size = UDim2.fromOffset(300, 72),
+			BackgroundTransparency = 1,
+			BorderSizePixel = 0,
+		}, sg)
 
-	local intro = create("TextLabel", {
-		AnchorPoint = Vector2.new(0.5, 0.5),
-		BackgroundTransparency = 1,
-		Font = Enum.Font.GothamBold,
-		Text = "GUI Inspector by Kayl",
-		TextColor3 = COLOR.onBg,
-		TextSize = 36,
-		TextTransparency = 1,
-		TextStrokeColor3 = Color3.new(0, 0, 0),
-		TextStrokeTransparency = 1,
-		Position = UDim2.new(0.5, 0, 0.45, 0),
-		Size = UDim2.new(0, 500, 0, 60),
-	}, introGui)
+		local title = mk("TextLabel", {
+			AnchorPoint = Vector2.new(0.5, 0),
+			Position = UDim2.new(0.5, 0, 0, 0),
+			Size = UDim2.new(1, 0, 0, 34),
+			BackgroundTransparency = 1,
+			Text = TITLE,
+			MaxVisibleGraphemes = 0,
+			TextColor3 = C.text,
+			Font = Enum.Font.GothamBold,
+			TextSize = 28,
+		}, intro)
+		local titleStroke = mk("UIStroke", {
+			Color = C.introOutline,
+			Thickness = 2,
+			ApplyStrokeMode = Enum.ApplyStrokeMode.Contextual,
+		}, title)
 
-	local tweenIn = TweenService:Create(
-		intro,
-		TweenInfo.new(0.7, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
-		{ TextTransparency = 0, TextStrokeTransparency = 0.5, Position = UDim2.new(0.5, 0, 0.5, 0) }
-	)
-	tweenIn:Play()
-	tweenIn.Completed:Wait()
+		local sub = mk("TextLabel", {
+			AnchorPoint = Vector2.new(0.5, 0),
+			Position = UDim2.new(0.5, 0, 0, 44),
+			Size = UDim2.new(1, 0, 0, 24),
+			BackgroundTransparency = 1,
+			Text = VERSION,
+			TextColor3 = C.text,
+			TextTransparency = 1,
+			Font = Enum.Font.GothamBold,
+			TextSize = 20,
+			ZIndex = 2,
+		}, intro)
+		local subStroke = mk("UIStroke", {
+			Color = C.introOutline,
+			Thickness = 2,
+			Transparency = 1,
+			ApplyStrokeMode = Enum.ApplyStrokeMode.Contextual,
+		}, sub)
 
-	task.wait(1.4)
+		for i = 1, #TITLE do
+			title.MaxVisibleGraphemes = i
+			task.wait(0.07)
+		end
+		task.wait(0.1)
+		tw(sub, 0.4, { TextTransparency = 0, Position = UDim2.new(0.5, 0, 0, 40) })
+		tw(subStroke, 0.4, { Transparency = 0 })
+		task.wait(1.1)
 
-	local tweenOut = TweenService:Create(
-		intro,
-		TweenInfo.new(0.6, Enum.EasingStyle.Quad, Enum.EasingDirection.In),
-		{ TextTransparency = 1, TextStrokeTransparency = 1 }
-	)
-	tweenOut:Play()
-	tweenOut.Completed:Wait()
+		tw(title, 0.3, { TextTransparency = 1 })
+		tw(titleStroke, 0.3, { Transparency = 1 })
+		tw(sub, 0.3, { TextTransparency = 1 })
+		tw(subStroke, 0.3, { Transparency = 1 })
+		task.wait(0.35)
+		intro:Destroy()
 
-	introGui:Destroy()
-	frame.Visible = true
+		root.Visible = true
+		tw(root, 0.4, { GroupTransparency = 0, Position = ROOT_POS }, Enum.EasingStyle.Back)
+	end)
+	if sg.Parent and not root.Visible then
+		root.Visible = true
+		root.GroupTransparency = 0
+		root.Position = ROOT_POS
+	end
 end)
