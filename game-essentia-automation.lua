@@ -2,7 +2,7 @@
     script    : ESSENTIA AUTOMATION
     coded by  : Kayl
     created   : 2026-12-10
-    version   : 1.9.5
+    version   : 2.3.2
 ]]
 
 local DEFAULT_TYCOON = 5
@@ -21,11 +21,22 @@ local MOVE_RADIUS = 4
 local MOVE_DELAY = 0.5
 local HOTKEY = Enum.KeyCode.F1
 local POS_FILE = "EssentiaAutomation_pos.json"
+local SETTINGS_FILE = "EssentiaAutomation_settings.json"
 local AUTO_START = false
 local STUCK_TIME = 20
-local REBIRTH_PEEK = true
+local REBIRTH_PEEK = false
 local REBIRTH_CHECK = 120
 local REBIRTH_STALE = 600
+local HARVEST_BUTTON_PATH = {"PetGui", "PetsIndexFrame", "Container", "MainFrame", "SideButtons", "ToggleHarvestButton"}
+local HARVEST_EVENT_PATH = {"RemoteEvents", "ToggleHarvestEvent"}
+local REPLANT_DELAY = 180
+local HOTBAR_PATH = {"Custom Inventory", "hotBar"}
+local SEED_SLOTS = {3, 4, 5, 6}
+local SEED_KEYS = {[3] = Enum.KeyCode.Three, [4] = Enum.KeyCode.Four, [5] = Enum.KeyCode.Five, [6] = Enum.KeyCode.Six}
+local PLANT_INTERVAL = 15
+local PLANT_WAIT = 0.35
+local ANTI_AFK = true
+local ANTI_AFK_INTERVAL = 55
 
 local Players = game:GetService("Players")
 local TweenService = game:GetService("TweenService")
@@ -37,11 +48,12 @@ local HttpService = game:GetService("HttpService")
 local player = Players.LocalPlayer
 local playerGui = player:WaitForChild("PlayerGui")
 local vimOk, VIM = pcall(function() return game:GetService("VirtualInputManager") end)
+local vuOk, VU = pcall(function() return game:GetService("VirtualUser") end)
 
 local env = (getgenv and getgenv()) or _G
 if env.KaylAutoTycoonStop then pcall(env.KaylAutoTycoonStop) end
 
-local META = {title = "ESSENTIA AUTOMATION", version = "v1.9.5", author = "Kayl", guiName = "KaylAutoTycoon"}
+local META = {title = "ESSENTIA AUTOMATION", version = "v2.3.2", author = "Kayl", guiName = "KaylAutoTycoon"}
 
 local rgb = Color3.fromRGB
 local C = {
@@ -62,6 +74,34 @@ local nextRebirthTry, nextRebirthCheck = 0, 0
 local connections = {}
 local screenGui
 local lastTick = 0
+local plantOn = true
+local plantQueue, plantTotal, plantHits, nextPlantRound = {}, 0, 0, 0
+local shownPrompts = {}
+local seedTool, noSeed = nil, false
+local usedSlot = nil
+local petFarmOn, harvestSent, harvestBusy = true, false, false
+local planted = {}
+local seenPlots, urgent = {}, 0
+
+local function saveSettings()
+    if not writefile then return end
+    pcall(function()
+        writefile(SETTINGS_FILE, HttpService:JSONEncode({rebirthOn = rebirthOn, petFarmOn = petFarmOn}))
+    end)
+end
+
+local function loadSettings()
+    if not (readfile and isfile) then return end
+    local ok, data = pcall(function()
+        if not isfile(SETTINGS_FILE) then return nil end
+        return HttpService:JSONDecode(readfile(SETTINGS_FILE))
+    end)
+    if not ok or type(data) ~= "table" then return end
+    if type(data.rebirthOn) == "boolean" then rebirthOn = data.rebirthOn end
+    if type(data.petFarmOn) == "boolean" then petFarmOn = data.petFarmOn end
+end
+
+loadSettings()
 
 local function find(root, path)
     local node = root
@@ -164,6 +204,78 @@ local function cheapestPad()
     return best or backup, count, waiting
 end
 
+local function readHarvest()
+    local btn = find(playerGui, HARVEST_BUTTON_PATH)
+    if not btn then return nil end
+    local list = btn:GetDescendants()
+    table.insert(list, 1, btn)
+    for _, obj in ipairs(list) do
+        if obj:IsA("TextLabel") or obj:IsA("TextButton") then
+            local state = obj.Text:gsub("<.->", ""):lower():match("harvest%s*:%s*(%a+)")
+            if state == "on" or state == "off" then return state end
+        end
+    end
+    return nil
+end
+
+local function waitHarvest(want)
+    for _ = 1, 10 do
+        task.wait(0.1)
+        if (readHarvest() == "on") == want then return true end
+    end
+    return false
+end
+
+local function switchHarvest(want)
+    local btn = find(playerGui, HARVEST_BUTTON_PATH)
+    if btn and getconnections then
+        for _, signalName in ipairs({"Activated", "MouseButton1Click", "MouseButton1Down"}) do
+            local ok, list = pcall(function() return getconnections(btn[signalName]) end)
+            if ok and list and #list > 0 then
+                print("[AutoTycoon] harvest: jalankan " .. signalName .. " (" .. #list .. ")")
+                for _, conn in ipairs(list) do
+                    task.spawn(function() pcall(function() conn:Fire() end) end)
+                end
+                if waitHarvest(want) then return true end
+            end
+        end
+    end
+    local event = find(game:GetService("ReplicatedStorage"), HARVEST_EVENT_PATH)
+    if not event then
+        warn("[AutoTycoon] ToggleHarvestEvent tidak ketemu")
+        return false
+    end
+    print("[AutoTycoon] harvest: FireServer")
+    event:FireServer()
+    return waitHarvest(want)
+end
+
+local function setHarvest(want, manual)
+    if harvestBusy then return end
+    if manual then harvestSent = false end
+    local state = readHarvest()
+    if not state then
+        warn("[AutoTycoon] tombol harvest tidak terbaca")
+        return
+    end
+    if (state == "on") == want or harvestSent then return end
+    harvestBusy = true
+    local ok, done = pcall(switchHarvest, want)
+    harvestBusy = false
+    harvestSent = not (ok and done)
+    if harvestSent then warn("[AutoTycoon] harvest: tombol game masih " .. tostring(readHarvest())) end
+end
+
+local function seedSlot()
+    local bar = find(playerGui, HOTBAR_PATH)
+    if not bar then return nil end
+    for _, number in ipairs(SEED_SLOTS) do
+        local btn = bar:FindFirstChild(tostring(number))
+        if btn and btn:IsA("GuiButton") and btn.Visible then return number, btn end
+    end
+    return nil
+end
+
 local function getRoot()
     local char = player.Character
     local hum = char and char:FindFirstChildOfClass("Humanoid")
@@ -198,10 +310,11 @@ local function touch(part)
     fire(1)
 end
 
-local function clickButton(btn)
+local function clickButton(btn, safe)
     if not btn then return false end
     if getconnections then
-        for _, signalName in ipairs({"Activated", "MouseButton1Click", "MouseButton1Down"}) do
+        local signals = safe and {"Activated", "MouseButton1Click"} or {"Activated", "MouseButton1Click", "MouseButton1Down"}
+        for _, signalName in ipairs(signals) do
             local ok, list = pcall(function() return getconnections(btn[signalName]) end)
             if ok and list and #list > 0 then
                 for _, conn in ipairs(list) do
@@ -211,6 +324,7 @@ local function clickButton(btn)
             end
         end
     end
+    if safe then return false end
     if not vimOk then return false end
     local pos = btn.AbsolutePosition + btn.AbsoluteSize / 2
     local screen = btn:FindFirstAncestorOfClass("ScreenGui")
@@ -290,9 +404,11 @@ local parented = pcall(function() screenGui.Parent = gethui() end)
 if not parented then parented = pcall(function() screenGui.Parent = game:GetService("CoreGui") end) end
 if not parented then screenGui.Parent = playerGui end
 
+local PANEL_WIDTH = 220
+
 local root = mk("CanvasGroup", {
     AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -16, 0, 32),
-    Size = UDim2.fromOffset(132, 0), AutomaticSize = Enum.AutomaticSize.Y,
+    Size = UDim2.fromOffset(PANEL_WIDTH, 0), AutomaticSize = Enum.AutomaticSize.Y,
     BackgroundColor3 = C.bg, BorderSizePixel = 0, GroupTransparency = 1, Visible = false,
 }, screenGui)
 corner(root, 10)
@@ -328,8 +444,14 @@ local function setStatus(text) statusLbl.Text = text end
 local mainBtn = button(body, "START [F1]", 11, C.dark, {Size = UDim2.new(1, 0, 0, 28), BackgroundColor3 = C.white, BackgroundTransparency = 0, LayoutOrder = 2})
 corner(mainBtn, 6)
 
+local grid = mk("Frame", {Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1, LayoutOrder = 3}, body)
+mk("UIGridLayout", {
+    CellSize = UDim2.new(0.5, -3, 0, 41), CellPadding = UDim2.fromOffset(6, 0),
+    SortOrder = Enum.SortOrder.LayoutOrder, FillDirection = Enum.FillDirection.Horizontal,
+}, grid)
+
 local function field(title, order, clickable)
-    local holder = mk("Frame", {Size = UDim2.new(1, 0, 0, 41), BackgroundTransparency = 1, LayoutOrder = order}, body)
+    local holder = mk("Frame", {Size = UDim2.new(1, 0, 0, 41), BackgroundTransparency = 1, LayoutOrder = order}, grid)
     local props = {Position = UDim2.fromOffset(0, 7), Size = UDim2.new(1, 0, 0, 34), BackgroundTransparency = 1}
     local box
     if clickable then
@@ -365,10 +487,11 @@ local function toggleField(title, order)
     return box, pill
 end
 
-local detectBox, detectVal = toggleField("Tycoon", 4)
+local detectBox, detectVal = toggleField("Tycoon", 1)
 detectVal.Text, detectVal.TextColor3 = "Check", C.text
-local autoBox, autoVal = toggleField("Auto Rebirth", 5)
-local rebirthBox, rebirthVal = toggleField("Rebirth", 6)
+local autoBox, autoVal = toggleField("Auto Rebirth", 2)
+local plantBox, plantVal = toggleField("Auto Plant", 3)
+local petBox, petVal = toggleField("Pet Farm", 4)
 
 local mainHover = false
 local function paintMain()
@@ -382,17 +505,28 @@ local function paintMain()
     statusDot.BackgroundColor3 = running and C.ok or C.muted
 end
 
-local function paintToggles()
-    local p = readProgress()
-    rebirthVal.Text = p and (p .. "%") or "--"
-    rebirthVal.TextColor3 = rebirthOn and C.ok or C.muted
-end
-
 local function paintAuto()
     if rebirthOn then
-        autoVal.Text, autoVal.TextColor3 = "ON", C.ok
+        local p = readProgress()
+        autoVal.Text = p and ("ON  " .. p .. "%") or "ON"
+        autoVal.TextColor3 = C.ok
     else
         autoVal.Text, autoVal.TextColor3 = "OFF", C.muted
+    end
+end
+
+local function paintPet()
+    local state = readHarvest()
+    petVal.Text = state and state:upper() or "--"
+    petVal.TextColor3 = state == "on" and C.ok or C.muted
+end
+
+local function paintPlant()
+    if plantOn then
+        local slot = seedSlot()
+        plantVal.Text, plantVal.TextColor3 = slot and ("Slot " .. slot) or "--", C.ok
+    else
+        plantVal.Text, plantVal.TextColor3 = "OFF", C.muted
     end
 end
 
@@ -465,6 +599,7 @@ local function detectTycoon()
     tycoonNum = num
     fails, skipUntil = {}, {}
     nextMove = nil
+    plantQueue, nextPlantRound, seenPlots, urgent = {}, 0, {}, 0
     detectVal.Text, detectVal.TextColor3 = "No. " .. num, C.ok
 
     local info, count = cheapestPad()
@@ -590,18 +725,274 @@ local function farm(statusText)
     end
 end
 
+local function plotOwned(tycoon, plot)
+    local btn = tycoon:FindFirstChild("Button_" .. plot.Name)
+    if not btn then return true end
+    local info = readPad(btn)
+    return not info or info.backup
+end
+
+local function plotCells(plot)
+    local cells = {}
+    local grid = find(plot, {"ConveyField", "GridOverlay"})
+    if not grid then return cells end
+    for _, cell in ipairs(grid:GetChildren()) do
+        if cell.Name == "GridCell" and cell:IsA("BasePart") then
+            table.insert(cells, {plot = plot, cell = cell})
+        end
+    end
+    table.sort(cells, function(a, b)
+        local pa, pb = a.cell.Position, b.cell.Position
+        if math.abs(pa.X - pb.X) > 1 then return pa.X < pb.X end
+        return pa.Z < pb.Z
+    end)
+    return cells
+end
+
+local function ownedPlots()
+    local plots, tycoon = {}, getTycoon()
+    if not tycoon then return plots end
+    for _, plot in ipairs(tycoon:GetChildren()) do
+        if plot.Name:find("^P_Plot_%d+$") and plotOwned(tycoon, plot) then
+            table.insert(plots, plot)
+        end
+    end
+    table.sort(plots, function(a, b) return a.Name < b.Name end)
+    return plots
+end
+
+local function occupied(cell)
+    local ignore = {cell.Parent}
+    if player.Character then table.insert(ignore, player.Character) end
+    local params = OverlapParams.new()
+    params.FilterType = Enum.RaycastFilterType.Exclude
+    params.FilterDescendantsInstances = ignore
+    local center = cell.Position + Vector3.new(0, cell.Size.Y / 2 + 2.2, 0)
+    for _, part in ipairs(workspace:GetPartBoundsInBox(CFrame.new(center), Vector3.new(3, 4, 3), params)) do
+        local model = part:FindFirstAncestorOfClass("Model")
+        local alive_ = model and model:FindFirstChildOfClass("Humanoid")
+        if part.Transparency < 1 and math.max(part.Size.X, part.Size.Z) <= 8 and not alive_ then return true end
+    end
+    return false
+end
+
+local function needsPlant(cell)
+    if not cell.Parent then return false end
+    local memory = planted[cell]
+    if occupied(cell) then
+        if memory then memory.seen = true end
+        return false
+    end
+    if not memory then return true end
+    if memory.seen then
+        planted[cell] = nil
+        return true
+    end
+    return os.clock() - memory.time >= REPLANT_DELAY
+end
+
+local function emptyCells(plot)
+    local cells = {}
+    for _, item in ipairs(plotCells(plot)) do
+        if needsPlant(item.cell) then table.insert(cells, item) end
+    end
+    return cells
+end
+
+local function scanNewPlots()
+    for _, plot in ipairs(ownedPlots()) do
+        local cells = not seenPlots[plot] and #plotCells(plot) > 0 and emptyCells(plot)
+        if cells then
+            seenPlots[plot] = true
+            if #plantQueue == 0 then plantTotal, plantHits = 0, 0 end
+            for i, item in ipairs(cells) do table.insert(plantQueue, urgent + i, item) end
+            urgent = urgent + #cells
+            plantTotal = plantTotal + #cells
+        end
+    end
+end
+
+local function promptPosition(prompt)
+    local parent = prompt.Parent
+    if not parent then return nil end
+    if parent:IsA("Attachment") then return parent.WorldPosition end
+    if parent:IsA("BasePart") then return parent.Position end
+    if parent:IsA("Model") then return parent:GetPivot().Position end
+    return nil
+end
+
+local function isPlantPrompt(prompt)
+    local text = (prompt.ActionText .. " " .. prompt.ObjectText .. " " .. prompt.Name):lower()
+    if text:find("plant") or text:find("tanam") or text:find("seed") then return true end
+    local tycoon = getTycoon()
+    if not tycoon then return false end
+    for _, plot in ipairs(tycoon:GetChildren()) do
+        if plot.Name:find("^P_Plot_%d+$") and prompt:IsDescendantOf(plot) then return true end
+    end
+    return false
+end
+
+local function instantPrompt(prompt)
+    pcall(function()
+        prompt.HoldDuration = 0
+        prompt.RequiresLineOfSight = false
+    end)
+end
+
+local function findPlantPrompt(plot, cell)
+    local best, bestDist = nil, 8
+    local function consider(prompt)
+        local pos = prompt.Enabled and promptPosition(prompt)
+        if not pos then return end
+        local dist = Vector3.new(pos.X - cell.Position.X, 0, pos.Z - cell.Position.Z).Magnitude
+        if dist < bestDist then best, bestDist = prompt, dist end
+    end
+    for _, obj in ipairs(plot:GetDescendants()) do
+        if obj:IsA("ProximityPrompt") then consider(obj) end
+    end
+    if best then return best end
+    for prompt in pairs(shownPrompts) do
+        if prompt.Parent and isPlantPrompt(prompt) then return prompt end
+    end
+    return nil
+end
+
+local function firePrompt(prompt)
+    instantPrompt(prompt)
+    if fireproximityprompt then
+        pcall(fireproximityprompt, prompt)
+    else
+        pcall(function()
+            prompt:InputHoldBegin()
+            task.wait(0.05)
+            prompt:InputHoldEnd()
+        end)
+    end
+end
+
+local function pressKey(key)
+    if UserInputService:GetFocusedTextBox() then return end
+    pcall(function()
+        if vimOk then
+            VIM:SendKeyEvent(true, key, false, game)
+            task.wait(0.05)
+            VIM:SendKeyEvent(false, key, false, game)
+        elseif keypress then
+            keypress(key.Value)
+            task.wait(0.05)
+            keyrelease(key.Value)
+        end
+    end)
+end
+
+local function equipSeed(hum, char)
+    local slot, btn = seedSlot()
+    if not slot then return nil end
+    local held = char:FindFirstChildOfClass("Tool")
+    if held and held == seedTool and slot == usedSlot then return held end
+    if held then
+        hum:UnequipTools()
+        task.wait(0.15)
+    end
+    for attempt = 1, 4 do
+        if attempt % 2 == 1 then pressKey(SEED_KEYS[slot]) else clickButton(btn, true) end
+        task.wait(0.3)
+        local tool = char:FindFirstChildOfClass("Tool")
+        if tool then
+            seedTool, usedSlot = tool, slot
+            return tool
+        end
+    end
+    warn("[AutoTycoon] slot " .. slot .. " sudah ditekan, tapi tidak ada Tool di karakter")
+    return nil
+end
+
+local function plantStep()
+    local hrp, char = getRoot()
+    if not hrp then return false end
+    local hum = char:FindFirstChildOfClass("Humanoid")
+
+    if #plantQueue == 0 then
+        if os.clock() < nextPlantRound then return false end
+        for _, plot in ipairs(ownedPlots()) do
+            for _, cell in ipairs(emptyCells(plot)) do table.insert(plantQueue, cell) end
+        end
+        plantTotal, plantHits = #plantQueue, 0
+        if plantTotal == 0 then
+            nextPlantRound = os.clock() + PLANT_INTERVAL
+            return false
+        end
+    end
+
+    noSeed = equipSeed(hum, char) == nil
+    if noSeed then
+        plantQueue, urgent = {}, 0
+        nextPlantRound = os.clock() + PLANT_INTERVAL
+        return false
+    end
+
+    local item = table.remove(plantQueue, 1)
+    if urgent > 0 then urgent = urgent - 1 end
+    if not needsPlant(item.cell) then
+        if #plantQueue == 0 then
+            nextPlantRound = os.clock() + PLANT_INTERVAL
+            hum:UnequipTools()
+        end
+        return true
+    end
+    setStatus("Plant [" .. (plantTotal - #plantQueue) .. "/" .. plantTotal .. "]")
+    nextMove = nil
+
+    if item.cell.Parent then
+        local up = item.cell.Size.Y / 2 + standHeight(hrp, hum)
+        char:PivotTo(CFrame.new(item.cell.Position + Vector3.new(0, up, 0)))
+        hrp.AssemblyLinearVelocity = Vector3.zero
+        task.wait(PLANT_WAIT)
+        local prompt = findPlantPrompt(item.plot, item.cell)
+        if prompt then
+            plantHits = plantHits + 1
+            firePrompt(prompt)
+            task.wait(0.5)
+        end
+        planted[item.cell] = {time = os.clock(), seen = occupied(item.cell)}
+    end
+
+    if #plantQueue == 0 then
+        nextPlantRound = os.clock() + PLANT_INTERVAL
+        hum:UnequipTools()
+        if plantHits == 0 then warn("[AutoTycoon] prompt tanam tidak ketemu di semua petak") end
+    end
+    return true
+end
+
 local function doRebirth()
+    task.wait(1)
+    if (readProgress() or 0) < 100 then return end
     setStatus("Rebirth")
     nextMove = nil
     local claim = find(playerGui, CLAIM_PATH)
+    local btn = find(playerGui, REBIRTH_PATH)
+    local opened = false
     if claim and not isShown(claim) then
-        clickButton(find(playerGui, REBIRTH_PATH))
-        task.wait(0.8)
+        print("[AutoTycoon] buka rebirth, progress terbaca " .. tostring(readProgress()))
+        clickButton(btn)
+        opened = true
+        task.wait(1.2)
+    end
+    if (readProgress() or 0) < 100 then
+        if opened then clickButton(btn) end
+        nextRebirthTry = os.clock() + 60
+        return
     end
     clickButton(claim)
     task.wait(3)
     fails, skipUntil = {}, {}
-    nextRebirthTry = os.clock() + 10
+    plantQueue, nextPlantRound, seenPlots, urgent = {}, 0, {}, 0
+    nextRebirthTry = os.clock() + 60
+    planted, harvestSent = {}, false
+    task.delay(3, function()
+        if alive and running and petFarmOn then setHarvest(true) end
+    end)
 end
 
 local lastProgress, lastProgressAt = nil, os.clock()
@@ -641,9 +1032,16 @@ local function step(id)
     local money = readMoney()
     if not money then setStatus("Error: money") return end
 
+    if plantOn then
+        scanNewPlots()
+        if urgent > 0 and plantStep() then return end
+    end
+
     local info, _, waiting = cheapestPad()
     if info and money >= info.price then
         buy(info, money, id)
+    elseif plantOn and plantStep() then
+        return
     elseif info then
         farm("Wait [" .. short(money) .. "/" .. short(info.price) .. "]")
     else
@@ -676,6 +1074,7 @@ local function setRunning(state)
     paintMain()
     if state then
         startLoop()
+        if petFarmOn then task.spawn(setHarvest, true) end
     else
         runId = runId + 1
         nextMove = nil
@@ -695,14 +1094,53 @@ mainBtn.MouseButton1Click:Connect(function() setRunning(not running) end)
 hover(mainBtn, function() mainHover = true paintMain() end, function() mainHover = false paintMain() end)
 closeBtn.MouseButton1Click:Connect(stopScript)
 minBtn.MouseButton1Click:Connect(function() body.Visible = not body.Visible end)
-autoBox.MouseButton1Click:Connect(function() rebirthOn = not rebirthOn paintAuto() paintToggles() end)
+autoBox.MouseButton1Click:Connect(function()
+    rebirthOn = not rebirthOn
+    saveSettings()
+    paintAuto()
+end)
 detectBox.MouseButton1Click:Connect(detectTycoon)
+plantBox.MouseButton1Click:Connect(function()
+    plantOn = not plantOn
+    plantQueue, nextPlantRound, seenPlots, urgent = {}, 0, {}, 0
+    noSeed = false
+    paintPlant()
+end)
+petBox.MouseButton1Click:Connect(function()
+    petFarmOn = readHarvest() ~= "on"
+    setHarvest(petFarmOn, true)
+    saveSettings()
+    paintPet()
+end)
+local PromptService = game:GetService("ProximityPromptService")
+table.insert(connections, PromptService.PromptShown:Connect(function(prompt)
+    shownPrompts[prompt] = true
+    if plantOn and isPlantPrompt(prompt) then instantPrompt(prompt) end
+end))
+table.insert(connections, PromptService.PromptHidden:Connect(function(prompt) shownPrompts[prompt] = nil end))
 table.insert(connections, UserInputService.InputBegan:Connect(function(input)
     if input.KeyCode == HOTKEY and not UserInputService:GetFocusedTextBox() then
         setRunning(not running)
     end
 end))
 
+local function pingAfk()
+    if not (vuOk and VU) then return end
+    pcall(function()
+        VU:CaptureController()
+        VU:ClickButton2(Vector2.new(0, 0))
+    end)
+end
+
+if ANTI_AFK then
+    table.insert(connections, player.Idled:Connect(pingAfk))
+    task.spawn(function()
+        while alive do
+            task.wait(ANTI_AFK_INTERVAL)
+            if alive then pingAfk() end
+        end
+    end)
+end
 
 local function savePosition()
     if not writefile then return end
@@ -721,7 +1159,7 @@ local function loadPosition()
     if not ok or type(data) ~= "table" or #data ~= 4 then return nil end
     local cam = workspace.CurrentCamera
     local vp = cam and cam.ViewportSize or Vector2.new(1280, 720)
-    local x = math.clamp(data[1] * vp.X + data[2], 140, vp.X)
+    local x = math.clamp(data[1] * vp.X + data[2], PANEL_WIDTH + 8, vp.X)
     local y = math.clamp(data[3] * vp.Y + data[4], 0, math.max(vp.Y - 60, 0))
     return UDim2.fromOffset(x, y)
 end
@@ -779,8 +1217,9 @@ pcall(function()
 end)
 
 paintMain()
-paintToggles()
 paintAuto()
+paintPlant()
+paintPet()
 intro()
 
 if alive then
@@ -798,7 +1237,9 @@ end
 
 while alive do
     trackProgress()
-    paintToggles()
+    paintAuto()
+    paintPlant()
+    paintPet()
     if running and os.clock() - lastTick > STUCK_TIME then
         warn("[AutoTycoon] loop macet (status: " .. statusLbl.Text .. "), dijalankan ulang")
         startLoop()
