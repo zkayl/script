@@ -1,8 +1,8 @@
 --[[
-    script    : AUTO FARM [Become a Basketball Star]
+    script    : AUTO TAPES
     coded by  : Kayl
     created   : 2026-12-09
-    version   : 2.4.12
+    version   : 2.5.3 FINAL
 ]]
 
 if _G.AutoTapesCleanup then pcall(_G.AutoTapesCleanup) end
@@ -48,6 +48,13 @@ local useRemote = true
 local FIRE_PER_ROUND = true
 local FIRE_DELAY = 0.15
 local computerDelay = 1
+
+local OBBY_POS1 = Vector3.new(72, 4, -311)
+local OBBY_POS2 = Vector3.new(68, 9, -443)
+local OBBY_WAIT1 = 1
+local OBBY_WAIT2 = 1
+local OBBY_COOLDOWN = 20
+local OBBY_STALE = 2.5
 
 local COLLECT_REMOTE = nil
 
@@ -753,8 +760,88 @@ local function uploadRound()
     return res
 end
 
+local alive = true
+local obbyOn = false
+local obbyPending = false
+local obbyArmed = true
+local obbyLastTrip = 0
+
+local function readTimer()
+    local o = workspace
+    for _, n in ipairs({"Obby", "Easy", "Start", "Timer", "Label"}) do
+        o = o and o:FindFirstChild(n)
+    end
+    if o and o:IsA("TextLabel") then return clean(o.Text) end
+    return nil
+end
+
+local function parseSecs(t)
+    if not t then return nil end
+    local h = t:match("(%d+)%s*h")
+    local m = t:match("(%d+)%s*m")
+    local sc = t:match("(%d+)%s*s")
+    if not (h or m or sc) then return nil end
+    return (tonumber(h) or 0) * 3600 + (tonumber(m) or 0) * 60 + (tonumber(sc) or 0)
+end
+
+local function notifVisible()
+    local g = pg()
+    local n = g and g:FindFirstChild("Notif")
+    if not n then return false end
+    for _, d in ipairs(n:GetDescendants()) do
+        if d:IsA("TextLabel") then
+            local t = norm(d.Text)
+            if t:find("[easy]", 1, true) and t:find("reload time is finished", 1, true)
+                and shown(d) and d.TextTransparency < 0.95 then
+                return true
+            end
+        end
+    end
+    return false
+end
+
+local function wander(center, dur)
+    local ch = player.Character
+    local h = ch and ch:FindFirstChildOfClass("Humanoid")
+    local t0 = os.clock()
+    while running and os.clock() - t0 < dur do
+        if h and h.Parent then
+            local a = math.random() * math.pi * 2
+            local r = math.random(3, 8)
+            h:MoveTo(center + Vector3.new(math.cos(a) * r, 0, math.sin(a) * r))
+            if math.random() < 0.3 then h.Jump = true end
+        end
+        local t1 = os.clock()
+        while running and os.clock() - t1 < 0.9 and os.clock() - t0 < dur do
+            task.wait(0.05)
+        end
+    end
+    local r = hrp()
+    if h and h.Parent and r then pcall(function() h:MoveTo(r.Position) end) end
+    return running
+end
+
+local function obbyTrip()
+    obbyPending = false
+    obbyArmed = false
+    obbyLastTrip = os.clock()
+    unsit()
+    setStatus("Obby 1")
+    tp(OBBY_POS1)
+    if not wander(OBBY_POS1, OBBY_WAIT1) then return end
+    unsit()
+    setStatus("Obby 2")
+    tp(OBBY_POS2)
+    if not sleep(OBBY_WAIT2) then return end
+    obbyLastTrip = os.clock()
+end
+
 local function cycle()
     if not running then return end
+    if obbyOn and obbyPending then
+        obbyTrip()
+        if not running then return end
+    end
     if not recordRound() then return end
     if not running then return end
     if rounds >= minRounds and collectReady() then
@@ -805,7 +892,7 @@ local function markRecord()
     return true
 end
 
-local VERSION = "v2.4.12 FINAL"
+local VERSION = "v2.5.3 FINAL"
 
 local C = {
     bg = Color3.fromRGB(14, 14, 16),
@@ -1159,6 +1246,89 @@ markBox.MouseButton1Click:Connect(function()
 end)
 refreshMark()
 
+local _, obbyBox, obbyStroke, obbyLbl = field("OBBY X2 CASH", 34, "TextButton")
+
+local obbyVal = mk("TextLabel", {
+    AnchorPoint = Vector2.new(0.5, 0.5),
+    Position = UDim2.new(0.5, 0, 0.5, 3),
+    Size = UDim2.new(1, -12, 0, 20),
+    BackgroundColor3 = C.pill,
+    BorderSizePixel = 0,
+    Text = "OFF",
+    TextColor3 = C.muted,
+    Font = Enum.Font.GothamBold,
+    TextSize = 10,
+    TextTruncate = Enum.TextTruncate.AtEnd,
+}, obbyBox)
+corner(obbyVal, 5)
+
+local obbyHover = false
+local function paintObby()
+    obbyStroke.Color = obbyHover and C.strokeHover or C.stroke
+    obbyLbl.TextColor3 = C.muted
+    obbyVal.BackgroundColor3 = obbyHover and C.pillHover or C.pill
+    obbyVal.TextColor3 = obbyOn and C.ok or C.muted
+    if not obbyOn then obbyVal.Text = "OFF" end
+end
+
+hover(obbyBox,
+    function() obbyHover = true paintObby() end,
+    function() obbyHover = false paintObby() end)
+
+obbyBox.MouseButton1Click:Connect(function()
+    obbyOn = not obbyOn
+    obbyPending = false
+    obbyArmed = true
+    paintObby()
+end)
+paintObby()
+
+task.spawn(function()
+    local notifPrev = false
+    local lastTxt
+    local lastChange = os.clock()
+    while alive do
+        if obbyOn then
+            local txt = readTimer()
+            local secs = parseSecs(txt)
+            local now = os.clock()
+
+            if txt ~= lastTxt then
+                lastTxt = txt
+                lastChange = now
+            end
+
+            local trig = false
+            if txt == nil then
+                obbyVal.Text = "--"
+            else
+                local ready = (secs == nil or secs <= 0) or (now - lastChange >= OBBY_STALE)
+                if ready then
+                    obbyVal.Text = "READY"
+                    if obbyArmed then trig = true end
+                else
+                    obbyVal.Text = txt
+                    obbyArmed = true
+                end
+            end
+
+            local nv = notifVisible()
+            if nv and not notifPrev then trig = true end
+            notifPrev = nv
+
+            if trig and running and now - obbyLastTrip > OBBY_COOLDOWN then
+                obbyPending = true
+            end
+        else
+            lastTxt = nil
+            lastChange = os.clock()
+            notifPrev = notifVisible()
+        end
+        if not running then obbyPending = false end
+        task.wait(0.25)
+    end
+end)
+
 startBtn.MouseButton1Click:Connect(function()
     if running then setRunning(false) else start() end
 end)
@@ -1169,6 +1339,7 @@ minBtn.MouseButton1Click:Connect(function()
 end)
 
 local function cleanup()
+    alive = false
     running = false
     setBar(false)
     for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end
@@ -1237,7 +1408,7 @@ task.spawn(function()
         local intro = mk("Frame", {
             AnchorPoint = Vector2.new(0.5, 0.5),
             Position = UDim2.new(0.5, 0, 0.4, 0),
-            Size = UDim2.fromOffset(300, 60),
+            Size = UDim2.fromOffset(300, 72),
             BackgroundTransparency = 1,
             BorderSizePixel = 0,
         }, sg)
@@ -1261,19 +1432,19 @@ task.spawn(function()
 
         local sub = mk("TextLabel", {
             AnchorPoint = Vector2.new(0.5, 0),
-            Position = UDim2.new(0.5, 0, 0, 42),
-            Size = UDim2.new(1, 0, 0, 20),
+            Position = UDim2.new(0.5, 0, 0, 44),
+            Size = UDim2.new(1, 0, 0, 24),
             BackgroundTransparency = 1,
-            Text = "by Kayl",
-            TextColor3 = Color3.fromRGB(255, 255, 255),
+            Text = VERSION,
+            TextColor3 = C.text,
             TextTransparency = 1,
-            Font = Enum.Font.GothamMedium,
-            TextSize = 16,
+            Font = Enum.Font.GothamBold,
+            TextSize = 20,
             ZIndex = 2,
         }, intro)
         local subStroke = mk("UIStroke", {
             Color = Color3.fromRGB(0, 0, 0),
-            Thickness = 1.5,
+            Thickness = 2,
             Transparency = 1,
             ApplyStrokeMode = Enum.ApplyStrokeMode.Contextual,
         }, sub)
@@ -1283,7 +1454,7 @@ task.spawn(function()
             task.wait(0.07)
         end
         task.wait(0.1)
-        tw(sub, 0.4, {TextTransparency = 0, Position = UDim2.new(0.5, 0, 0, 38)})
+        tw(sub, 0.4, {TextTransparency = 0, Position = UDim2.new(0.5, 0, 0, 40)})
         tw(subStroke, 0.4, {Transparency = 0})
         task.wait(1.1)
 

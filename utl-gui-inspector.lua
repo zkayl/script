@@ -8,7 +8,7 @@
  [+] script   : GUI INSPECTOR
  [+] coded by : Kayl
  [+] created  : 2026-12-02
- [+] version  : 1.0.0
+ [+] version  : 1.1.0
 ]==]
 
 local Players = game:GetService("Players")
@@ -46,7 +46,11 @@ local OWN = {
 	GuiInspectorIntro_SCFYL = true,
 }
 
+local WORLD_HL = "GuiInspectorWorldHL_SCFYL"
+
 local MAX_ROWS = 150
+local FLOAT_RANGE = 150   -- jarak maksimal UI floating yang dibaca (studs)
+local PROMPT_RADIUS = 60  -- toleransi tap ProximityPrompt (pixel)
 
 local function create(class, props, parent)
 	local obj = Instance.new(class)
@@ -99,6 +103,15 @@ for name in pairs(OWN) do
 	if old then old:Destroy() end
 end
 
+-- bersihin sisa kotak merah floating dari eksekusi sebelumnya
+for _, root in ipairs({ playerGui, workspace }) do
+	local old = root:FindFirstChild(WORLD_HL, true)
+	while old do
+		old:Destroy()
+		old = root:FindFirstChild(WORLD_HL, true)
+	end
+end
+
 local gui = create("ScreenGui", {
 	Name = "GuiInspectorGui_SCFYL",
 	DisplayOrder = 999999,
@@ -120,7 +133,6 @@ local hl = create("Frame", {
 	BorderSizePixel = 0,
 	Visible = false,
 }, hlGui)
-hl.Parent = hlGui
 create("UIStroke", { Color = COLOR.mark, Thickness = 2 }, hl)
 
 local WIDTH = 300
@@ -197,16 +209,17 @@ local body = create("Frame", {
 
 local ROW = 28
 
-local pickBtn = makeButton(body, "PICK", UDim2.new(0, 0, 0, 0), UDim2.new(0, 90, 0, ROW))
-local scanBtn = makeButton(body, "SCAN", UDim2.new(0, 95, 0, 0), UDim2.new(0, 90, 0, ROW))
-local copyBtn = makeButton(body, "COPY", UDim2.new(0, 190, 0, 0), UDim2.new(0, 90, 0, ROW))
+local pickBtn  = makeButton(body, "PICK", UDim2.new(0, 0, 0, 0), UDim2.new(0, 66, 0, ROW))
+local scanBtn  = makeButton(body, "SCAN", UDim2.new(0, 71, 0, 0), UDim2.new(0, 66, 0, ROW))
+local floatBtn = makeButton(body, "FLOAT", UDim2.new(0, 142, 0, 0), UDim2.new(0, 66, 0, ROW))
+local copyBtn  = makeButton(body, "COPY", UDim2.new(0, 213, 0, 0), UDim2.new(0, 67, 0, ROW))
 
 local filterBox = create("TextBox", {
 	BackgroundColor3 = COLOR.panel,
 	BorderSizePixel = 0,
 	ClearTextOnFocus = false,
 	Font = Enum.Font.Gotham,
-	PlaceholderText = "Filter SCAN (nama / teks / path)...",
+	PlaceholderText = "Filter SCAN / FLOAT (nama / teks / path)...",
 	PlaceholderColor3 = COLOR.dim,
 	Text = "",
 	TextColor3 = COLOR.text,
@@ -221,7 +234,7 @@ create("UIPadding", { PaddingLeft = UDim.new(0, 8) }, filterBox)
 local status = create("TextLabel", {
 	BackgroundTransparency = 1,
 	Font = Enum.Font.Gotham,
-	Text = "Siap. Tekan PICK atau SCAN",
+	Text = "Siap. Tekan PICK, SCAN, atau FLOAT",
 	TextColor3 = COLOR.dim,
 	TextSize = 11,
 	TextTruncate = Enum.TextTruncate.AtEnd,
@@ -257,11 +270,13 @@ local detailFrame = create("ScrollingFrame", {
 }, body)
 round(detailFrame, 6)
 
+local EMPTY_DETAIL = "Belum ada yang dipilih.\nTekan PICK lalu tap UI, atau SCAN / FLOAT."
+
 local detailLabel = create("TextLabel", {
 	BackgroundTransparency = 1,
 	Font = Enum.Font.Gotham,
 	RichText = true,
-	Text = "Belum ada yang dipilih.\nTekan PICK lalu tap UI, atau SCAN.",
+	Text = EMPTY_DETAIL,
 	TextColor3 = COLOR.dim,
 	TextSize = 11,
 	TextWrapped = true,
@@ -273,11 +288,12 @@ local detailLabel = create("TextLabel", {
 }, detailFrame)
 
 local INFO = {
-	{ "PICK", "Tekan PICK lalu tap satu elemen UI di layar (tulisan tas, tombol Sell All, tombol X). Setelah satu tap, mode PICK mati sendiri. Tap-nya tetap diterusin ke game, jadi tombolnya ikut kepencet. Daftar di bawah nunjukin semua lapisan UI di titik itu, paling atas dulu." },
-	{ "SCAN", "Nampilin semua tombol dan label angka x/y yang lagi tampil. Tiga baris paling atas nunjukin apa yang bakal ketemu otomatis oleh script mining: SELL ALL, X BTN, dan BACKPACK. OK = ketemu, NO = belum. Sell All dan X cuma ketemu kalau tokonya lagi kebuka." },
-	{ "Filter", "Ketik kata kunci buat nyempitin hasil SCAN, berdasarkan nama, teks, atau path." },
-	{ "Daftar", "Tap satu baris buat milih elemennya. Elemen yang dipilih dikasih kotak merah di layar." },
-	{ "Detail", "Nama, Class, Teks, dan Path elemen yang dipilih. Path simpan itu daftar nama yang disimpan script mining di file config (bagian marks). Dua baris Ditandai nunjukin elemen mana yang bakal dipilih script mining kalau kamu tap titik yang sama." },
+	{ "PICK", "Tekan PICK lalu tap satu elemen UI di layar, termasuk UI floating. Setelah satu tap, mode PICK mati sendiri. Tap-nya tetap diterusin ke game, jadi tombolnya ikut kepencet. Daftar di bawah nunjukin UI layar dulu, lalu UI floating dari yang terdekat." },
+	{ "SCAN", "Nampilin semua tombol dan label angka x/y yang lagi tampil di PlayerGui. Tiga baris paling atas nunjukin apa yang bakal ketemu otomatis oleh script mining: SELL ALL, X BTN, dan BACKPACK. OK = ketemu, NO = belum." },
+	{ "FLOAT", "Nampilin UI yang melayang di dunia game: BillboardGui, SurfaceGui, dan ProximityPrompt, dari yang terdekat. Cara paling gampang kalau tap PICK meleset." },
+	{ "Filter", "Ketik kata kunci buat nyempitin hasil SCAN atau FLOAT, berdasarkan nama, teks, atau path." },
+	{ "Daftar", "Tap satu baris buat milih elemennya. Elemen yang dipilih dikasih kotak merah." },
+	{ "Detail", "Nama, Jenis, Class, Teks, dan Path elemen yang dipilih. Akar simpan nunjukin Path simpan dihitung dari PlayerGui atau Workspace. Di Workspace banyak objek bernama sama, jadi path-nya bisa nunjuk ke objek lain." },
 	{ "COPY", "Salin detail elemen yang dipilih ke clipboard." },
 }
 
@@ -377,12 +393,16 @@ local selected = nil
 local selectedLayers = nil
 local detailPlain = ""
 local rows = {}
+local worldHL = nil
 
 local function setStatus(text)
 	status.Text = text
 end
 
 local function isOwn(obj)
+	if obj.Name == WORLD_HL then
+		return true
+	end
 	local screen = obj:FindFirstAncestorWhichIsA("ScreenGui")
 	return screen ~= nil and OWN[screen.Name] == true
 end
@@ -407,18 +427,24 @@ local function parseBag(label)
 	return nil
 end
 
+-- BillboardGui / SurfaceGui tempat elemen itu berada (nil kalau UI layar biasa)
+local function worldContainer(obj)
+	return obj:FindFirstAncestorWhichIsA("BillboardGui")
+		or obj:FindFirstAncestorWhichIsA("SurfaceGui")
+end
+
 local function isShown(obj)
 	local cur = obj
-	while cur and cur ~= playerGui do
+	while cur and cur ~= playerGui and cur ~= workspace do
 		if cur:IsA("GuiObject") and not cur.Visible then
 			return false
 		end
-		if cur:IsA("ScreenGui") and not cur.Enabled then
+		if cur:IsA("LayerCollector") and not cur.Enabled then
 			return false
 		end
 		cur = cur.Parent
 	end
-	return obj:IsA("GuiObject") and obj.AbsoluteSize.X > 0
+	return cur ~= nil and obj:IsA("GuiObject") and obj.AbsoluteSize.X > 0
 end
 
 local function buttonText(btn)
@@ -434,6 +460,9 @@ local function buttonText(btn)
 end
 
 local function textOf(obj)
+	if obj:IsA("ProximityPrompt") then
+		return cleanText(obj.ActionText .. " " .. obj.ObjectText)
+	end
 	if obj:IsA("GuiButton") then
 		return buttonText(obj)
 	end
@@ -443,25 +472,26 @@ local function textOf(obj)
 	return ""
 end
 
+-- hasil: daftar nama, dan akarnya ("PlayerGui" atau "Workspace")
 local function guiPath(obj)
 	local names = {}
 	local cur = obj
-	while cur and cur ~= playerGui do
+	while cur and cur ~= playerGui and cur ~= workspace do
 		table.insert(names, 1, cur.Name)
 		cur = cur.Parent
 	end
-	if cur ~= playerGui or #names == 0 then
+	if not cur or #names == 0 then
 		return nil
 	end
-	return names
+	return names, (cur == playerGui) and "PlayerGui" or "Workspace"
 end
 
 local function pathString(obj)
-	local names = guiPath(obj)
+	local names, rootName = guiPath(obj)
 	if not names then
 		return "-"
 	end
-	return "PlayerGui." .. table.concat(names, ".")
+	return rootName .. "." .. table.concat(names, ".")
 end
 
 local function listLiteral(names)
@@ -476,7 +506,7 @@ local function looksLikeBag(label)
 	local text = cleanText(label.Text)
 	local hay = label.Name:lower() .. " " .. text
 	local cur = label.Parent
-	while cur and cur ~= playerGui do
+	while cur and cur ~= playerGui and cur ~= workspace do
 		hay = hay .. " " .. cur.Name:lower()
 		cur = cur.Parent
 	end
@@ -555,6 +585,164 @@ local function rolesOf(obj)
 	return table.concat(roles, ", ")
 end
 
+----------------------------------------------------------------------
+-- UI FLOATING (BillboardGui, SurfaceGui, ProximityPrompt)
+----------------------------------------------------------------------
+
+local function adorneeOf(container)
+	if container:IsA("ProximityPrompt") then
+		return container.Parent
+	end
+	return container.Adornee or container.Parent
+end
+
+local function worldPos(a)
+	if not a then
+		return nil
+	end
+	if a:IsA("BasePart") then
+		return a.Position
+	elseif a:IsA("Attachment") then
+		return a.WorldPosition
+	elseif a:IsA("Model") then
+		return a:GetPivot().Position
+	end
+	return nil
+end
+
+local function floatingContainers()
+	local camPos = workspace.CurrentCamera.CFrame.Position
+	local list = {}
+	for _, root in ipairs({ playerGui, workspace }) do
+		for _, d in ipairs(root:GetDescendants()) do
+			local isPrompt = d:IsA("ProximityPrompt")
+			if (isPrompt or d:IsA("BillboardGui") or d:IsA("SurfaceGui")) and d.Enabled then
+				local a = adorneeOf(d)
+				local pos = worldPos(a)
+				if pos and a:IsDescendantOf(workspace) then
+					local dist = (pos - camPos).Magnitude
+					local limit = FLOAT_RANGE
+					if not isPrompt and d.MaxDistance > 0 then
+						limit = math.min(limit, d.MaxDistance)
+					end
+					if dist <= limit then
+						table.insert(list, { obj = d, pos = pos, dist = dist })
+					end
+				end
+			end
+		end
+	end
+	table.sort(list, function(a, b)
+		return a.dist < b.dist
+	end)
+	return list
+end
+
+-- posisi pojok kiri atas BillboardGui di layar (perkiraan)
+local function billboardTopLeft(bb, pos)
+	local cam = workspace.CurrentCamera
+	local cf = cam.CFrame
+	local offset = bb.StudsOffset
+	local a = adorneeOf(bb)
+
+	pos = pos + bb.StudsOffsetWorldSpace
+		+ cf.RightVector * offset.X
+		+ cf.UpVector * offset.Y
+		- cf.LookVector * offset.Z
+	if a:IsA("BasePart") then
+		pos = pos + bb.ExtentsOffsetWorldSpace * a.Size / 2
+	end
+
+	local v = cam:WorldToViewportPoint(pos)
+	local size = bb.AbsoluteSize
+	if v.Z <= 0 or size.X <= 0 then
+		return nil
+	end
+	return Vector2.new(
+		v.X - size.X / 2 + bb.SizeOffset.X * size.X,
+		v.Y - size.Y / 2 - bb.SizeOffset.Y * size.Y
+	)
+end
+
+-- cek apakah garis dari kamera kena sisi part tempat SurfaceGui nempel
+local function surfaceHit(sg, ray)
+	local part = adorneeOf(sg)
+	if not part:IsA("BasePart") then
+		return false
+	end
+	local normal = Vector3.FromNormalId(sg.Face)
+	local origin = part.CFrame:PointToObjectSpace(ray.Origin)
+	local dir = part.CFrame:VectorToObjectSpace(ray.Direction)
+	local half = part.Size / 2
+	local denom = dir:Dot(normal)
+	if denom >= 0 then
+		return false
+	end
+	local t = (math.abs(normal:Dot(half)) - origin:Dot(normal)) / denom
+	if t <= 0 then
+		return false
+	end
+	local p = origin + dir * t
+	return math.abs(p.X) <= half.X + 0.05
+		and math.abs(p.Y) <= half.Y + 0.05
+		and math.abs(p.Z) <= half.Z + 0.05
+end
+
+local function area(obj)
+	return obj.AbsoluteSize.X * obj.AbsoluteSize.Y
+end
+
+local function floatingAt(vx, vy)
+	local cam = workspace.CurrentCamera
+	local ray = cam:ViewportPointToRay(vx, vy)
+	local point = Vector2.new(vx, vy)
+	local hits = {}
+
+	for _, f in ipairs(floatingContainers()) do
+		local c = f.obj
+		if c:IsA("ProximityPrompt") then
+			local v = cam:WorldToViewportPoint(f.pos)
+			if v.Z > 0 and (Vector2.new(v.X, v.Y) - point).Magnitude <= PROMPT_RADIUS then
+				table.insert(hits, c)
+			end
+		else
+			local topLeft, onSurface
+			if c:IsA("BillboardGui") then
+				topLeft = billboardTopLeft(c, f.pos)
+			else
+				onSurface = surfaceHit(c, ray)
+			end
+
+			if topLeft or onSurface then
+				local found = {}
+				for _, d in ipairs(c:GetDescendants()) do
+					if d:IsA("GuiObject") and not isOwn(d) and isShown(d) then
+						local inside = onSurface
+						if topLeft then
+							local p = point - topLeft - d.AbsolutePosition
+							inside = p.X >= 0 and p.Y >= 0
+								and p.X <= d.AbsoluteSize.X and p.Y <= d.AbsoluteSize.Y
+						end
+						if inside then
+							table.insert(found, d)
+						end
+					end
+				end
+				-- yang paling kecil (paling spesifik) di atas
+				table.sort(found, function(a, b)
+					return area(a) < area(b)
+				end)
+				for _, d in ipairs(found) do
+					table.insert(hits, d)
+				end
+			end
+		end
+	end
+	return hits
+end
+
+----------------------------------------------------------------------
+
 local function pickButtonFrom(list)
 	for _, obj in ipairs(list) do
 		if obj:IsA("GuiButton") then
@@ -584,6 +772,18 @@ local function pickBagFrom(list)
 	return nil
 end
 
+local function guiAtPoint(x, y)
+	local list = {}
+	for _, obj in ipairs(playerGui:GetGuiObjectsAtPosition(x, y)) do
+		-- UI floating ditangani terpisah lewat floatingAt
+		if obj:FindFirstAncestorWhichIsA("ScreenGui") and not worldContainer(obj) then
+			table.insert(list, obj)
+		end
+	end
+	return list
+end
+
+-- hasil: daftar UI layar, daftar UI floating
 local function guiAtInput(input)
 	local inset = GuiService:GetGuiInset()
 	local x, y
@@ -594,20 +794,33 @@ local function guiAtInput(input)
 		x, y = input.Position.X, input.Position.Y
 	end
 
-	local result = playerGui:GetGuiObjectsAtPosition(x, y)
-	if #result == 0 then
+	local screenHits = guiAtPoint(x, y)
+	local floatHits = floatingAt(x + inset.X, y + inset.Y)
+
+	if #screenHits == 0 and #floatHits == 0 then
 		for _, offset in ipairs({ inset.Y, -inset.Y }) do
-			result = playerGui:GetGuiObjectsAtPosition(x, y + offset)
-			if #result > 0 then
+			screenHits = guiAtPoint(x, y + offset)
+			if #screenHits > 0 then
 				break
 			end
 		end
 	end
-	return result
+	return screenHits, floatHits
 end
 
 local function esc(s)
 	return (tostring(s):gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;"))
+end
+
+local function kindOf(obj)
+	if obj:IsA("ProximityPrompt") then
+		return "Floating (ProximityPrompt)"
+	end
+	local c = worldContainer(obj)
+	if c then
+		return "Floating (" .. c.ClassName .. ")"
+	end
+	return "UI layar"
 end
 
 local function buildDetails(obj)
@@ -616,32 +829,53 @@ local function buildDetails(obj)
 		table.insert(fields, { label, tostring(value) })
 	end
 
-	local names = guiPath(obj)
+	local names, rootName = guiPath(obj)
 	local text = textOf(obj)
+	local isPrompt = obj:IsA("ProximityPrompt")
+	local container = (not isPrompt) and worldContainer(obj) or nil
 
 	add("Nama", obj.Name)
+	add("Jenis", kindOf(obj))
 	add("Class", obj.ClassName)
 	add("Teks dibaca", text ~= "" and text or "-")
 	add("Sig teks", text ~= "" and textSig(text) or "-")
 	add("Path", pathString(obj))
 	add("Path simpan", names and listLiteral(names) or "-")
-	add("Tampil", isShown(obj) and "ya" or "tidak")
-	add("Ukuran", string.format("%d x %d", math.floor(obj.AbsoluteSize.X), math.floor(obj.AbsoluteSize.Y)))
+	add("Akar simpan", rootName or "-")
 
-	if obj:IsA("GuiButton") then
-		add("Tombol", "ya")
-	else
-		local parent = obj:FindFirstAncestorWhichIsA("GuiButton")
-		add("Tombol", parent and ("bukan, tombolnya: " .. parent.Name) or "bukan")
+	if isPrompt or container then
+		local a = adorneeOf(isPrompt and obj or container)
+		add("Nempel di", a and pathString(a) or "-")
 	end
 
-	add("Ketemu otomatis", rolesOf(obj))
+	if isPrompt then
+		add("Tampil", obj.Enabled and "ya" or "tidak")
+		add("Tombol keyboard", obj.KeyboardKeyCode.Name)
+		add("Tahan", string.format("%.1f detik", obj.HoldDuration))
+		add("Jarak aktif", string.format("%d studs", math.floor(obj.MaxActivationDistance)))
+	else
+		add("Tampil", isShown(obj) and "ya" or "tidak")
+		add("Ukuran", string.format("%d x %d", math.floor(obj.AbsoluteSize.X), math.floor(obj.AbsoluteSize.Y)))
 
-	if selectedLayers then
-		local pb = pickButtonFrom(selectedLayers)
-		local pg = pickBagFrom(selectedLayers)
-		add("Ditandai SELL ALL / X BTN", pb and pathString(pb) or "-")
-		add("Ditandai BACKPACK", pg and pathString(pg) or "-")
+		if obj:IsA("GuiButton") then
+			add("Tombol", "ya")
+		else
+			local parent = obj:FindFirstAncestorWhichIsA("GuiButton")
+			add("Tombol", parent and ("bukan, tombolnya: " .. parent.Name) or "bukan")
+		end
+
+		if rootName == "Workspace" then
+			add("Ketemu otomatis", "- (ada di Workspace, di luar jangkauan SCAN otomatis)")
+		else
+			add("Ketemu otomatis", rolesOf(obj))
+		end
+
+		if selectedLayers then
+			local pb = pickButtonFrom(selectedLayers)
+			local pg = pickBagFrom(selectedLayers)
+			add("Ditandai SELL ALL / X BTN", pb and pathString(pb) or "-")
+			add("Ditandai BACKPACK", pg and pathString(pg) or "-")
+		end
 	end
 
 	local rich, plain = {}, {}
@@ -658,17 +892,74 @@ local function refreshDetails()
 		detailLabel.Text = rich
 		detailPlain = plain
 	else
-		detailLabel.Text = "Belum ada yang dipilih.\nTekan PICK lalu tap UI, atau SCAN."
+		detailLabel.Text = EMPTY_DETAIL
 		detailPlain = ""
 	end
 end
 
+local function hideWorldHL()
+	if worldHL then
+		worldHL:Destroy()
+		worldHL = nil
+	end
+end
+
+-- kotak merah ditaruh langsung di dalam BillboardGui / SurfaceGui
+local function showWorldHL(container, obj)
+	if not worldHL or worldHL.Parent ~= container then
+		hideWorldHL()
+		worldHL = create("Frame", {
+			Name = WORLD_HL,
+			Active = false,
+			BackgroundTransparency = 1,
+			BorderSizePixel = 0,
+			ZIndex = 10000,
+		}, container)
+		create("UIStroke", { Color = COLOR.mark, Thickness = 3 }, worldHL)
+	end
+	-- dimasukin 3px biar garisnya nggak kepotong pinggir canvas
+	local pos = obj.AbsolutePosition
+	local size = obj.AbsoluteSize
+	worldHL.Position = UDim2.fromOffset(pos.X + 3, pos.Y + 3)
+	worldHL.Size = UDim2.fromOffset(math.max(size.X - 6, 2), math.max(size.Y - 6, 2))
+end
+
 local function showHighlight()
 	local obj = selected
-	if minimized or not obj or not obj.Parent or not obj:IsA("GuiObject") or not isShown(obj) then
+	if minimized or not obj or not obj.Parent then
 		hl.Visible = false
+		hideWorldHL()
 		return
 	end
+
+	if obj:IsA("ProximityPrompt") then
+		hideWorldHL()
+		local pos = worldPos(obj.Parent)
+		local v = pos and workspace.CurrentCamera:WorldToViewportPoint(pos)
+		if v and v.Z > 0 and obj.Enabled then
+			hl.Position = UDim2.fromOffset(v.X - 30, v.Y - 30)
+			hl.Size = UDim2.fromOffset(60, 60)
+			hl.Visible = true
+		else
+			hl.Visible = false
+		end
+		return
+	end
+
+	if not obj:IsA("GuiObject") or not isShown(obj) then
+		hl.Visible = false
+		hideWorldHL()
+		return
+	end
+
+	local container = worldContainer(obj)
+	if container then
+		hl.Visible = false
+		showWorldHL(container, obj)
+		return
+	end
+
+	hideWorldHL()
 	local screen = obj:FindFirstAncestorWhichIsA("ScreenGui")
 	local inset = Vector2.new(0, 0)
 	if screen and not screen.IgnoreGuiInset then
@@ -734,10 +1025,14 @@ end
 local function fillLayers(layers)
 	clearRows()
 	for i, obj in ipairs(layers) do
+		if i > MAX_ROWS then
+			break
+		end
 		local t = textOf(obj)
-		addRow(string.format("%d %s | %s%s", i, obj.ClassName, obj.Name, t ~= "" and (" | " .. t) or ""), obj, nil, layers)
+		local tag = (obj:IsA("ProximityPrompt") or worldContainer(obj)) and "~" or ""
+		addRow(string.format("%d %s%s | %s%s", i, tag, obj.ClassName, obj.Name, t ~= "" and (" | " .. t) or ""), obj, nil, layers)
 	end
-	setStatus(string.format("%d lapisan di titik itu (paling atas dulu)", #layers))
+	setStatus(string.format("%d lapisan di titik itu (~ = floating)", #layers))
 end
 
 local function runScan()
@@ -801,6 +1096,43 @@ local function runScan()
 	setStatus(string.format("%d tombol / label tampil", #found))
 end
 
+local function runFloat()
+	clearRows()
+	local filter = string.lower(filterBox.Text)
+	local total = 0
+
+	local function consider(obj, kind, dist)
+		local t = textOf(obj)
+		local label = string.format("[%s %dm] %s%s", kind, math.floor(dist), obj.Name, t ~= "" and (" | " .. t) or "")
+		local hay = string.lower(label .. " " .. pathString(obj))
+		if filter == "" or string.find(hay, filter, 1, true) then
+			total = total + 1
+			if total <= MAX_ROWS then
+				local isBag = obj:IsA("TextLabel") and parseBag(obj)
+				addRow(label, obj, isBag and COLOR.good or nil)
+			end
+		end
+	end
+
+	for _, f in ipairs(floatingContainers()) do
+		local c = f.obj
+		if c:IsA("ProximityPrompt") then
+			consider(c, "PROMPT", f.dist)
+		else
+			local kind = c:IsA("BillboardGui") and "BILL" or "SURF"
+			for _, d in ipairs(c:GetDescendants()) do
+				if d:IsA("GuiObject") and not isOwn(d) and isShown(d)
+					and (d:IsA("GuiButton") or d:IsA("ImageLabel") or textOf(d) ~= "") then
+					consider(d, kind, f.dist)
+				end
+			end
+		end
+	end
+
+	markRows()
+	setStatus(string.format("%d UI floating (jarak dalam studs)", total))
+end
+
 local function setPicking(on)
 	picking = on
 	setToggle(pickBtn, on)
@@ -820,9 +1152,17 @@ scanBtn.MouseButton1Click:Connect(function()
 	runScan()
 end)
 
+floatBtn.MouseButton1Click:Connect(function()
+	setPicking(false)
+	mode = "float"
+	runFloat()
+end)
+
 filterBox:GetPropertyChangedSignal("Text"):Connect(function()
 	if mode == "scan" then
 		runScan()
+	elseif mode == "float" then
+		runFloat()
 	end
 end)
 
@@ -849,22 +1189,25 @@ track(UserInputService.InputBegan:Connect(function(input)
 		return
 	end
 
-	local hits = guiAtInput(input)
-	for _, obj in ipairs(hits) do
+	local screenHits, floatHits = guiAtInput(input)
+	for _, obj in ipairs(screenHits) do
 		if obj:IsDescendantOf(gui) then
 			return
 		end
 	end
 
 	local layers = {}
-	for _, obj in ipairs(hits) do
+	for _, obj in ipairs(screenHits) do
 		if not isOwn(obj) then
 			table.insert(layers, obj)
 		end
 	end
+	for _, obj in ipairs(floatHits) do
+		table.insert(layers, obj)
+	end
 
 	if #layers == 0 then
-		setStatus("Nggak ada UI di titik itu, coba lagi")
+		setStatus("Nggak ada UI di titik itu, coba FLOAT")
 		return
 	end
 
@@ -877,8 +1220,12 @@ end))
 task.spawn(function()
 	while gui.Parent do
 		task.wait(0.15)
+		if not gui.Parent then
+			break
+		end
 		showHighlight()
 	end
+	hideWorldHL()
 end)
 
 local function refreshView()
@@ -908,9 +1255,11 @@ end)
 
 closeBtn.MouseButton1Click:Connect(function()
 	picking = false
+	selected = nil
 	for _, conn in ipairs(connections) do
 		conn:Disconnect()
 	end
+	hideWorldHL()
 	hlGui:Destroy()
 	gui:Destroy()
 end)
