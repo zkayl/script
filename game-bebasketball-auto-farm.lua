@@ -1,20 +1,8 @@
 --[[
-    script    : AUTO TAPES
+    script    : AUTO FARM [Become a Basketball Star]
     coded by  : Kayl
     created   : 2026-12-09
-    version   : 2.4.5
-    changes   : Collect/Upload fire dikembalikan: cek Collect siap + collectTapes pakai fallback jarak lagi (25 stud) tapi prompt Record dikecualikan
-                Status nulis kalau prompt Collect belum ketemu (biar kelihatan kenapa Upload belum fire)
-                (v2.4.4) Posisi Record dikunci ke titik yang ditandai (tidak lagi pindah ke prompt kembar lain)
-                Collect/Computer: posisi tidak ikut bergeser, pencarian teks dibatasi radius dari koordinat
-                Fallback jarak 25 -> 10 stud dan tidak dipakai buat cek Collect siap (dulu bisa salah ambil prompt Record)
-                (v2.4.3) Koordinat bawaan p2/p3 dikembalikan + fallback jarak kalau teks prompt tidak cocok
-                (v2.4.2) Prompt Collect dicari lewat teks yang dinormalisasi (mengandung "collect"), bukan harus persis "collect tapes"
-                (v2.4.1) Teleport tiap 3 menit (TRIP_VIA / TRIP_POS) dihapus beserta koordinatnya
-                (v2.4.0) Semua koordinat bawaan p2/p3 dihapus (Collect/Computer dicari lewat teks prompt)
-                (v2.4.0) Posisi prompt Record ikut tersimpan saat ditandai manual
-                (v2.4.0) Collect: kalau executor tidak punya fireproximityprompt -> jalan ke prompt (bukan fire palsu)
-                (v2.4.0) Cek fitur executor saat load (muncul di status + warn)
+    version   : 2.4.12
 ]]
 
 if _G.AutoTapesCleanup then pcall(_G.AutoTapesCleanup) end
@@ -26,16 +14,14 @@ local GuiService = game:GetService("GuiService")
 local StarterGui = game:GetService("StarterGui")
 local HttpService = game:GetService("HttpService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local TweenService = game:GetService("TweenService")
 local VIM
 pcall(function() VIM = game:GetService("VirtualInputManager") end)
 
 local player = Players.LocalPlayer
 local COLLECT_TEXT = "collect tapes"
-local COMPUTER_TEXT = "computer" -- teks di ActionText/ObjectText prompt komputer (dipakai cuma buat mode fallback)
-
-local LOCK_RADIUS = 8      -- Record: prompt harus dalam radius ini dari titik yang ditandai
-local TEXT_RADIUS = 30     -- Collect/Computer: prompt yang teksnya cocok harus dalam radius ini dari koordinat
-local FALLBACK_RADIUS = 25 -- Collect/Computer: fallback prompt terdekat kalau teks tidak cocok (prompt Record dikecualikan)
+local COMPUTER_TEXT = "computer"
+local LOCK_RADIUS = 8
 
 local BUTTONS = {
     shoot = {"Record", "Shoot"},
@@ -43,7 +29,6 @@ local BUTTONS = {
     exit = {"Computer", "Exit"},
 }
 
--- p1 dari tanda manual (posisi dikunci), p2/p3 koordinat bawaan (posisi tidak berubah).
 local SLOTS = {
     {key = "p1"},
     {key = "p2", pos = Vector3.new(122.0, 3.3, -20.7)},
@@ -59,30 +44,14 @@ local clickMode = 2
 local conns = {}
 local statusLabel
 local barHidden = false
-local useRemote = true -- set false untuk tes lewat komputer asli (kalau fire server tidak jalan)
+local useRemote = true
 local FIRE_PER_ROUND = true
 local FIRE_DELAY = 0.15
 local computerDelay = 1
 
 local COLLECT_REMOTE = nil
 
-local FILE = "auto_tapes_config.json"
 local cfg = {}
-
-local function save()
-    if not writefile then return end
-    pcall(function() writefile(FILE, HttpService:JSONEncode(cfg)) end)
-end
-
-local function loadCfg()
-    if not (isfile and readfile) then return end
-    pcall(function()
-        if isfile(FILE) then
-            local d = HttpService:JSONDecode(readfile(FILE))
-            cfg.rec = d.rec
-        end
-    end)
-end
 
 local prompts = {}
 local function track(o)
@@ -155,12 +124,7 @@ local function slotMatch(slot, p)
     return false
 end
 
-local function nearRecord(pos)
-    local ref = SLOTS[1].pos
-    return ref ~= nil and (pos - ref).Magnitude <= LOCK_RADIUS
-end
-
-local function findPrompt(slot, strict)
+local function findPrompt(slot)
     if slot.key == "p1" then
         local mp = findMarked()
         if mp and not slot.pos then slot.pos = promptPos(mp) end
@@ -171,18 +135,20 @@ local function findPrompt(slot, strict)
         if p.Enabled and p.Parent and slotMatch(slot, p) then
             local pos = promptPos(p)
             local d = (pos and slot.pos) and (pos - slot.pos).Magnitude or 0
-            if d <= TEXT_RADIUS and (not bs or d < bs) then best, bs = p, d end
+            if not bs or d < bs then best, bs = p, d end
         end
     end
-    if best or strict then return best end
-    -- fallback: prompt terdekat dalam FALLBACK_RADIUS dari posisi slot
+    if best then
+        slot.pos = promptPos(best) or slot.pos
+        return best
+    end
     if slot.pos then
         for p in pairs(prompts) do
             if p.Enabled and p.Parent then
                 local pos = promptPos(p)
                 if pos then
                     local d = (pos - slot.pos).Magnitude
-                    if d <= FALLBACK_RADIUS and not nearRecord(pos) and (not bs or d < bs) then best, bs = p, d end
+                    if d <= 25 and (not bs or d < bs) then best, bs = p, d end
                 end
             end
         end
@@ -444,6 +410,13 @@ local function click(b)
     if clickMode == 2 or clickMode == 3 then realClickPoint(centerOf(b)) end
 end
 
+local function roundTag()
+    if minRounds > 1 then
+        return " [" .. rounds .. "/" .. minRounds .. "]"
+    end
+    return ""
+end
+
 local function setStatus(t)
     if statusLabel then statusLabel.Text = t end
 end
@@ -533,6 +506,7 @@ end
 
 local function goInteract(slot, ready)
     unsit()
+    findPrompt(slot)
     if slot.pos then
         tp(slot.pos)
         task.wait(0.05)
@@ -591,7 +565,7 @@ local function collectReady()
 end
 
 local function collectTapes()
-    setStatus("COLLECT: ambil tape")
+    setStatus("Collect")
 
     if COLLECT_REMOTE then
         local obj = ReplicatedStorage
@@ -615,7 +589,7 @@ local function collectTapes()
 
     local p = findPrompt(SLOTS[2])
     if p and fireproximityprompt then
-        setStatus("COLLECT: fire dari jauh")
+        setStatus("Collect")
         interact(p)
         task.wait(0.15)
         if p.Parent and p.Enabled then
@@ -626,9 +600,9 @@ local function collectTapes()
     end
 
     if p and not fireproximityprompt then
-        setStatus("COLLECT: executor tanpa fireproximityprompt, jalan ke p2")
+        setStatus("Collect (walk)")
     else
-        setStatus("COLLECT: prompt tidak ketemu, jalan ke p2")
+        setStatus("Collect (walk)")
     end
 
     return goInteract(SLOTS[2])
@@ -636,18 +610,18 @@ end
 
 local function recordRound()
     if not cfg.rec then
-        setStatus("TANDAI: tandai Record dulu")
+        setStatus("Mark Record first")
         task.wait(0.5)
         return false
     end
-    setStatus("RECORD: ke prompt")
+    setStatus("Record" .. roundTag())
     local ready = function() return shownBtn(BUTTONS.shoot) ~= nil end
     if not goInteract(SLOTS[1], ready) then
-        if running then setStatus("RECORD: prompt tidak ketemu, tandai ulang") end
+        if running then setStatus("Record not found") end
         return false
     end
 
-    setStatus("RECORD: klik Shoot")
+    setStatus("Shoot" .. roundTag())
     local t0 = os.clock()
     local lastSeen = os.clock()
     local n = 0
@@ -664,7 +638,7 @@ local function recordRound()
     end
     if not running then return false end
     rounds = rounds + 1
-    setStatus("RECORD: ronde " .. rounds .. " selesai (" .. n .. " klik)")
+    setStatus("Shoot" .. roundTag())
     return true
 end
 
@@ -673,7 +647,7 @@ local function uploadRoundInner(skipCollect)
         if not collectTapes() then return false end
     end
 
-    setStatus("COMPUTER: ke prompt")
+    setStatus("Computer")
     local blind = cfg.add ~= nil and resolve("add") == nil
     local readyAdd = function()
         local b = resolve("add")
@@ -681,41 +655,41 @@ local function uploadRoundInner(skipCollect)
     end
     if not goInteract(SLOTS[3], (not blind) and readyAdd or nil) then return false end
 
-    setStatus(string.format("COMPUTER: delay %.1fs sebelum Upload", computerDelay))
+    setStatus("Upload")
     if not sleep(computerDelay) then return false end
 
     local ab = calibrate("add", cfg.add and 1.5 or 6)
     if not ab and not cfg.add then
-        setStatus("UPLOAD: tombol Upload tidak ketemu")
+        setStatus("Upload not found")
         task.wait(1)
         return false
     end
 
     for i = 1, 2 do
         if not running then return false end
-        setStatus("UPLOAD: klik Upload (" .. i .. "/2)")
+        setStatus("Upload")
         pressAdd()
         task.wait(0.6)
     end
 
-    setStatus(string.format("UPLOAD: delay %.1fs sebelum Exit", computerDelay))
+    setStatus("Exit")
     if not sleep(computerDelay) then return false end
 
-    setStatus("EXIT: nunggu tombol")
+    setStatus("Exit")
     calibrate("exit", cfg.exit and 4 or 12)
     if not running then return false end
     task.wait(0.2)
 
     for i = 1, 6 do
         if not running then return false end
-        setStatus("EXIT: klik (" .. i .. "/6)")
+        setStatus("Exit")
         if pressExit() then break end
         task.wait(0.4)
     end
 
     local eb, ab2 = resolve("exit"), resolve("add")
     if (eb and shown(eb)) or (ab2 and shown(ab2)) then
-        setStatus("EXIT: UI masih terbuka, coba tutup lagi")
+        setStatus("Exit")
         exitFallback()
     end
 
@@ -735,7 +709,7 @@ local function uploadRemote()
 
     local ev = getDeskEvent()
     if not ev then
-        warn("[AutoTapes] ReplicatedStorage.Events.Desk tidak ditemukan")
+        warn("[AutoTapes] ReplicatedStorage.Events.Desk not found")
         return nil
     end
 
@@ -743,14 +717,14 @@ local function uploadRemote()
     local count = FIRE_PER_ROUND and math.max(rounds, 1) or 1
     for i = 1, count do
         if not running then return false end
-        setStatus("UPLOAD: fire server (" .. i .. "/" .. count .. ")")
+        setStatus("Upload")
         local ok, err = pcall(function()
             ev:FireServer({
                 "AddQueue"
             })
         end)
         if not ok then
-            warn("[AutoTapes] FireServer gagal: " .. tostring(err))
+            warn("[AutoTapes] FireServer failed: " .. tostring(err))
             if i == 1 then return nil end
             break
         end
@@ -768,7 +742,7 @@ local function uploadRound()
         local ok, res = pcall(uploadRemote)
         if not ok then error(res) end
         if res ~= nil then return res end
-        setStatus("remote tidak ketemu, pakai komputer")
+        setStatus("No remote, using computer")
         skipCollect = true
     end
 
@@ -783,19 +757,17 @@ local function cycle()
     if not running then return end
     if not recordRound() then return end
     if not running then return end
-    if rounds < minRounds then
-        setStatus("RECORD: ronde " .. rounds .. "/" .. minRounds .. ", kumpulin tape dulu")
-    elseif collectReady() then
+    if rounds >= minRounds and collectReady() then
         uploadRound()
     else
-        setStatus("COLLECT: prompt belum ketemu (ronde " .. rounds .. "), lanjut record")
+        setStatus("Shoot" .. roundTag())
     end
 end
 
 local function markRecord()
     local r = hrp()
     if not r then
-        setStatus("TANDAI: karakter tidak ada")
+        setStatus("No character")
         return false
     end
     local best, bd
@@ -807,11 +779,11 @@ local function markRecord()
         end
     end
     if not best or bd > 20 then
-        setStatus("TANDAI: dekati prompt Record dulu")
+        setStatus("Get closer to Record")
         return false
     end
     if string.lower(best.ActionText or "") == COLLECT_TEXT then
-        setStatus("TANDAI: itu prompt Collect, dekati Record")
+        setStatus("That is the Collect prompt")
         return false
     end
     local chain = {}
@@ -829,17 +801,11 @@ local function markRecord()
         pos = pos and {pos.X, pos.Y, pos.Z} or nil,
     }
     SLOTS[1].pos = pos
-    save()
-    setStatus('TANDAI: "' .. tostring(best.ActionText) .. '" tersimpan')
+    setStatus("Record saved")
     return true
 end
 
-loadCfg()
-if cfg.rec and type(cfg.rec.pos) == "table" and #cfg.rec.pos == 3 then
-    SLOTS[1].pos = Vector3.new(cfg.rec.pos[1], cfg.rec.pos[2], cfg.rec.pos[3])
-end
-
-local VERSION = "v2.4.5"
+local VERSION = "v2.4.12 FINAL"
 
 local C = {
     bg = Color3.fromRGB(14, 14, 16),
@@ -849,6 +815,7 @@ local C = {
     pill = Color3.fromRGB(44, 44, 50),
     pillHover = Color3.fromRGB(60, 60, 68),
     stroke = Color3.fromRGB(50, 50, 57),
+    strokeHover = Color3.fromRGB(100, 100, 110),
     text = Color3.fromRGB(236, 236, 240),
     muted = Color3.fromRGB(140, 140, 150),
     white = Color3.fromRGB(240, 240, 244),
@@ -882,13 +849,13 @@ local function setRunning(v)
     if statusDot then statusDot.BackgroundColor3 = v and C.ok or C.muted end
     local h = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
     if h then pcall(function() h:SetStateEnabled(Enum.HumanoidStateType.Seated, true) end) end
-    if not v then setBar(false) setStatus("IDLE") end
+    if not v then setBar(false) setStatus("Idle") end
 end
 
 local function start()
     if running then return end
     if not cfg.rec then
-        setStatus("TANDAI: tandai Record dulu")
+        setStatus("Mark Record first")
         return
     end
     rounds = 0
@@ -897,12 +864,12 @@ local function start()
         while running do
             local ok, err = pcall(cycle)
             if not ok then
-                setStatus("ERROR: " .. tostring(err))
+                setStatus("Error: " .. tostring(err))
                 task.wait(1)
             end
             task.wait(0.03)
         end
-        setStatus("IDLE")
+        setStatus("Idle")
     end)
 end
 
@@ -934,7 +901,7 @@ local function corner(o, r)
 end
 
 local function stroke(o)
-    mk("UIStroke", {Color = C.stroke, Thickness = 1, ApplyStrokeMode = Enum.ApplyStrokeMode.Border}, o)
+    return mk("UIStroke", {Color = C.stroke, Thickness = 1, ApplyStrokeMode = Enum.ApplyStrokeMode.Border}, o)
 end
 
 local function pad(o, v)
@@ -955,13 +922,18 @@ local function nextOrder()
     return order
 end
 
-local root = mk("Frame", {
-    Size = UDim2.fromOffset(160, 0),
+local ROOT_POS = UDim2.new(1, -16, 0, 16)
+
+local root = mk("CanvasGroup", {
+    Size = UDim2.fromOffset(132, 0),
     AutomaticSize = Enum.AutomaticSize.Y,
-    Position = UDim2.fromOffset(20, 120),
+    AnchorPoint = Vector2.new(1, 0),
+    Position = UDim2.new(1, -16, 0, 32),
     BackgroundColor3 = C.bg,
     BorderSizePixel = 0,
     Active = true,
+    GroupTransparency = 1,
+    Visible = false,
 }, sg)
 corner(root, 10)
 stroke(root)
@@ -1024,7 +996,7 @@ statusLabel = mk("TextLabel", {
     Size = UDim2.new(1, -24, 1, 0),
     Position = UDim2.fromOffset(20, 0),
     BackgroundTransparency = 1,
-    Text = "IDLE",
+    Text = "Idle",
     TextColor3 = C.text,
     Font = Enum.Font.Gotham,
     TextSize = 10,
@@ -1057,36 +1029,59 @@ hover(startBtn,
     function() startHover = false paintStart() end)
 paintStart()
 
+local LABEL_H = 14
+local function field(labelText, boxHeight, boxClass)
+    local holder = mk("Frame", {
+        Size = UDim2.new(1, 0, 0, boxHeight + LABEL_H / 2),
+        BackgroundTransparency = 1,
+        LayoutOrder = nextOrder(),
+    }, body)
+
+    local props = {
+        Position = UDim2.fromOffset(0, LABEL_H / 2),
+        Size = UDim2.new(1, 0, 1, -LABEL_H / 2),
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        ZIndex = 1,
+    }
+    if boxClass == "TextButton" then
+        props.Text = ""
+        props.AutoButtonColor = false
+    end
+    local box = mk(boxClass or "Frame", props, holder)
+    corner(box, 6)
+    local st = stroke(box)
+
+    local lbl = mk("TextLabel", {
+        AnchorPoint = Vector2.new(0.5, 0),
+        Position = UDim2.new(0.5, 0, 0, 0),
+        Size = UDim2.fromOffset(0, LABEL_H),
+        AutomaticSize = Enum.AutomaticSize.X,
+        BackgroundColor3 = C.bg,
+        BorderSizePixel = 0,
+        Text = labelText,
+        TextColor3 = C.muted,
+        Font = Enum.Font.GothamMedium,
+        TextSize = 10,
+        ZIndex = 3,
+    }, holder)
+    mk("UIPadding", {PaddingLeft = UDim.new(0, 5), PaddingRight = UDim.new(0, 5)}, lbl)
+
+    return holder, box, st, lbl
+end
+
 local roundSteps = {1, 2, 3, 5, 10, 15, 20}
 local roundIdx = 1
 for i, v in ipairs(roundSteps) do
     if v == minRounds then roundIdx = i end
 end
 
-local roundBox = mk("Frame", {
-    Size = UDim2.new(1, 0, 0, 28),
-    BackgroundColor3 = C.btn,
-    BorderSizePixel = 0,
-    LayoutOrder = nextOrder(),
-}, body)
-corner(roundBox, 6)
-stroke(roundBox)
+local _, roundBox = field("Round", 34)
 
-mk("TextLabel", {
-    Size = UDim2.new(0.4, -10, 1, 0),
-    Position = UDim2.fromOffset(10, 0),
-    BackgroundTransparency = 1,
-    Text = "Ronde",
-    TextColor3 = C.muted,
-    Font = Enum.Font.GothamMedium,
-    TextSize = 10,
-    TextXAlignment = Enum.TextXAlignment.Left,
-}, roundBox)
-
-local function stepBtn(text, x)
+local function stepBtn(text, anchorX, x)
     local b = mk("TextButton", {
-        AnchorPoint = Vector2.new(1, 0.5),
-        Position = UDim2.new(1, x, 0.5, 0),
+        AnchorPoint = Vector2.new(anchorX, 0.5),
+        Position = UDim2.new(anchorX, x, 0.5, 3),
         Size = UDim2.fromOffset(20, 20),
         BackgroundColor3 = C.pill,
         Text = text,
@@ -1103,18 +1098,18 @@ local function stepBtn(text, x)
     return b
 end
 
-local plusBtn = stepBtn("+", -4)
+local minusBtn = stepBtn("-", 0, 6)
+local plusBtn = stepBtn("+", 1, -6)
 local roundVal = mk("TextLabel", {
-    AnchorPoint = Vector2.new(1, 0.5),
-    Position = UDim2.new(1, -26, 0.5, 0),
-    Size = UDim2.fromOffset(28, 20),
+    AnchorPoint = Vector2.new(0.5, 0.5),
+    Position = UDim2.new(0.5, 0, 0.5, 3),
+    Size = UDim2.fromOffset(36, 20),
     BackgroundTransparency = 1,
     Text = "",
     TextColor3 = C.text,
     Font = Enum.Font.GothamBold,
     TextSize = 11,
 }, roundBox)
-local minusBtn = stepBtn("-", -56)
 
 local function refreshRounds()
     minRounds = roundSteps[roundIdx]
@@ -1133,36 +1128,15 @@ minusBtn.MouseButton1Click:Connect(function()
 end)
 refreshRounds()
 
-local markBox = mk("TextButton", {
-    Size = UDim2.new(1, 0, 0, 28),
-    BackgroundColor3 = C.btn,
-    Text = "",
-    AutoButtonColor = false,
-    BorderSizePixel = 0,
-    LayoutOrder = nextOrder(),
-}, body)
-corner(markBox, 6)
-stroke(markBox)
+local _, markBox, markStroke = field("Record", 34, "TextButton")
 hover(markBox,
-    function() markBox.BackgroundColor3 = C.btnHover end,
-    function() markBox.BackgroundColor3 = C.btn end)
-
-mk("TextLabel", {
-    Size = UDim2.new(0.4, -10, 1, 0),
-    Position = UDim2.fromOffset(10, 0),
-    BackgroundTransparency = 1,
-    Text = "Record",
-    TextColor3 = C.muted,
-    Font = Enum.Font.GothamMedium,
-    TextSize = 10,
-    TextXAlignment = Enum.TextXAlignment.Left,
-}, markBox)
+    function() markStroke.Color = C.strokeHover end,
+    function() markStroke.Color = C.stroke end)
 
 local markVal = mk("TextLabel", {
-    AnchorPoint = Vector2.new(1, 0.5),
-    Position = UDim2.new(1, -4, 0.5, 0),
-    Size = UDim2.fromOffset(0, 20),
-    AutomaticSize = Enum.AutomaticSize.X,
+    AnchorPoint = Vector2.new(0.5, 0.5),
+    Position = UDim2.new(0.5, 0, 0.5, 3),
+    Size = UDim2.new(1, -12, 0, 20),
     BackgroundColor3 = C.pill,
     BorderSizePixel = 0,
     Text = "",
@@ -1170,10 +1144,12 @@ local markVal = mk("TextLabel", {
     TextSize = 10,
 }, markBox)
 corner(markVal, 5)
-mk("UIPadding", {PaddingLeft = UDim.new(0, 8), PaddingRight = UDim.new(0, 8)}, markVal)
+hover(markBox,
+    function() markVal.BackgroundColor3 = C.pillHover end,
+    function() markVal.BackgroundColor3 = C.pill end)
 
 local function refreshMark()
-    markVal.Text = cfg.rec and "TERTANDAI" or "TANDAI"
+    markVal.Text = cfg.rec and "MARKED" or "MARK"
     markVal.TextColor3 = cfg.rec and C.ok or C.text
 end
 
@@ -1228,16 +1204,105 @@ table.insert(conns, UIS.InputChanged:Connect(function(i)
     end
 end))
 
--- cek fitur executor (penting buat akun/executor lain)
+local executorMsg
 do
     local missing = {}
     if not fireproximityprompt then table.insert(missing, "fireproximityprompt") end
     if not (getconnections or firesignal) then table.insert(missing, "getconnections/firesignal") end
-    if not (isfile and readfile and writefile) then table.insert(missing, "file (tanda tidak tersimpan)") end
     if not VIM then table.insert(missing, "VirtualInputManager") end
     if #missing > 0 then
-        local msg = "tidak ada: " .. table.concat(missing, ", ")
-        warn("[AutoTapes] executor " .. msg)
-        setStatus("PERINGATAN: " .. msg)
+        executorMsg = "missing: " .. table.concat(missing, ", ")
+        warn("[AutoTapes] executor " .. executorMsg)
     end
 end
+
+local function tw(o, t, props, style, dir)
+    local tween = TweenService:Create(o, TweenInfo.new(t, style or Enum.EasingStyle.Quad, dir or Enum.EasingDirection.Out), props)
+    tween:Play()
+    return tween
+end
+
+pcall(function()
+    StarterGui:SetCore("SendNotification", {
+        Title = "AUTO FARM",
+        Text = "by Kayl",
+        Duration = 4,
+    })
+end)
+
+task.spawn(function()
+    pcall(function()
+        local TITLE = "AUTO FARM"
+
+        local intro = mk("Frame", {
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            Position = UDim2.new(0.5, 0, 0.4, 0),
+            Size = UDim2.fromOffset(300, 60),
+            BackgroundTransparency = 1,
+            BorderSizePixel = 0,
+        }, sg)
+
+        local title = mk("TextLabel", {
+            AnchorPoint = Vector2.new(0.5, 0),
+            Position = UDim2.new(0.5, 0, 0, 0),
+            Size = UDim2.new(1, 0, 0, 34),
+            BackgroundTransparency = 1,
+            Text = TITLE,
+            MaxVisibleGraphemes = 0,
+            TextColor3 = C.text,
+            Font = Enum.Font.GothamBold,
+            TextSize = 28,
+        }, intro)
+        local titleStroke = mk("UIStroke", {
+            Color = Color3.fromRGB(0, 0, 0),
+            Thickness = 2,
+            ApplyStrokeMode = Enum.ApplyStrokeMode.Contextual,
+        }, title)
+
+        local sub = mk("TextLabel", {
+            AnchorPoint = Vector2.new(0.5, 0),
+            Position = UDim2.new(0.5, 0, 0, 42),
+            Size = UDim2.new(1, 0, 0, 20),
+            BackgroundTransparency = 1,
+            Text = "by Kayl",
+            TextColor3 = Color3.fromRGB(255, 255, 255),
+            TextTransparency = 1,
+            Font = Enum.Font.GothamMedium,
+            TextSize = 16,
+            ZIndex = 2,
+        }, intro)
+        local subStroke = mk("UIStroke", {
+            Color = Color3.fromRGB(0, 0, 0),
+            Thickness = 1.5,
+            Transparency = 1,
+            ApplyStrokeMode = Enum.ApplyStrokeMode.Contextual,
+        }, sub)
+
+        for i = 1, #TITLE do
+            title.MaxVisibleGraphemes = i
+            task.wait(0.07)
+        end
+        task.wait(0.1)
+        tw(sub, 0.4, {TextTransparency = 0, Position = UDim2.new(0.5, 0, 0, 38)})
+        tw(subStroke, 0.4, {Transparency = 0})
+        task.wait(1.1)
+
+        tw(title, 0.3, {TextTransparency = 1})
+        tw(titleStroke, 0.3, {Transparency = 1})
+        tw(sub, 0.3, {TextTransparency = 1})
+        tw(subStroke, 0.3, {Transparency = 1})
+        task.wait(0.35)
+        intro:Destroy()
+
+        root.Visible = true
+        tw(root, 0.4, {GroupTransparency = 0, Position = ROOT_POS}, Enum.EasingStyle.Back)
+
+        if executorMsg then setStatus(executorMsg) end
+    end)
+    if sg.Parent and not root.Visible then
+        root.Visible = true
+        root.GroupTransparency = 0
+        root.Position = ROOT_POS
+        if executorMsg then setStatus(executorMsg) end
+    end
+end)
