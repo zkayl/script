@@ -7,7 +7,7 @@
 
  [+] script   : AUTO COLLECT SC (tanpa prompt)
  [+] coded by : Kayl
- [+] version  : 2.5.0 (auto setor saat penuh, list urut natural)
+ [+] version  : 2.13.1 (perbaikan berhenti sendiri / koin kelewat)
 ]==]
 
 local Players = game:GetService("Players")
@@ -15,36 +15,59 @@ local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
 local StarterGui = game:GetService("StarterGui")
 local TweenService = game:GetService("TweenService")
-local GuiService = game:GetService("GuiService")
 local HttpService = game:GetService("HttpService")
 
 local player = Players.LocalPlayer
 local playerGui = player:WaitForChild("PlayerGui")
 
-local COLOR = {
-	bg      = Color3.fromRGB(16, 16, 16),
-	stroke  = Color3.fromRGB(44, 44, 44),
-	panel   = Color3.fromRGB(26, 26, 26),
-	button  = Color3.fromRGB(34, 34, 34),
-	hover   = Color3.fromRGB(50, 50, 50),
-	text    = Color3.fromRGB(235, 235, 235),
-	dim     = Color3.fromRGB(115, 115, 115),
-	onBg    = Color3.fromRGB(240, 240, 240),
-	onText  = Color3.fromRGB(15, 15, 15),
+local META = {
+	title = "AUTO COLLECT",
+	version = "v2.13.1",
+	author = "Kayl",
+	guiName = "AutoCollectGui_SCFYL",
 }
 
-local WALK_TIMEOUT = 5   -- maksimal nunggu 1 item keambil setelah jalan masuk box (detik)
-local OUTSIDE_GAP = 4    -- jarak teleport di luar box (stud)
-local SKIP_TIME = 60     -- item/box yang udah diambil gak didatengin lagi selama ini (detik)
-local DROP_WAIT = 1.5    -- lama diam di drop biar barang kesetor (detik)
-local IDLE_DROP = 2      -- kalau item habis tapi masih bawa barang, setor setelah ini (detik)
-local DROP_RETRY = 3     -- kalau habis setor tas masih penuh, TP ke drop lagi setelah ini (detik)
-local COUNT_MAX = 30     -- kapasitas tas di game; counter x/y yang y-nya beda diabaikan (nil = terima semua)
+local PAL = {
+	bg = Color3.fromRGB(14, 14, 16),
+	panel = Color3.fromRGB(22, 22, 25),
+	pill = Color3.fromRGB(44, 44, 50),
+	pillHover = Color3.fromRGB(60, 60, 68),
+	stroke = Color3.fromRGB(50, 50, 57),
+	strokeHover = Color3.fromRGB(100, 100, 110),
+	text = Color3.fromRGB(236, 236, 240),
+	muted = Color3.fromRGB(140, 140, 150),
+	white = Color3.fromRGB(240, 240, 244),
+	whiteHover = Color3.fromRGB(255, 255, 255),
+	dark = Color3.fromRGB(16, 16, 18),
+	stop = Color3.fromRGB(64, 64, 70),
+	stopHover = Color3.fromRGB(80, 80, 88),
+	ok = Color3.fromRGB(74, 222, 128),
+	introOutline = Color3.fromRGB(0, 0, 0),
+}
 
-local state = { collect = false }
-local settings = { limit = 30 }
+-- ===================== PENGATURAN =====================
+local SETTLE_TIME = 0.1    -- jeda setelah teleport biar posisi kebaca server (detik)
+local PICK_TIMEOUT = 0.5    -- maksimal nunggu 1 item, habis itu langsung lanjut (detik)
+local DONE_TIME = 3         -- item yang sudah keambil gak dicek lagi selama ini (detik)
+local RETRY_TIME = 5        -- item yang gagal diambil dicoba lagi setelah ini (detik)
+local DROP_WAIT = 1.5       -- lama diam di drop (detik)
+local IDLE_DROP = 2         -- gak ada item selama ini: setor, lalu ulang dari awal (detik)
+local FAIL_SELL = 3         -- gagal ambil beruntun sebanyak ini dianggap tas penuh: setor
+local SAFE_DEPTH = 15       -- item di-skip kalau gak ada lantai sejauh ini di bawahnya (stud)
+local HAZARD_GAP = 3        -- jarak aman dari part kill/lava (stud)
+local MAX_DOWN = 30         -- item lebih rendah dari ini (dari tempat START / Drop) dianggap void (stud)
+local MAX_UP = 60           -- item lebih tinggi dari ini juga di-skip (stud)
+local HOTKEY = Enum.KeyCode.F1 -- start / stop
+local RESCAN_TIME = 3       -- scan ulang kalau item gak ketemu (detik)
 
-local function create(class, props, parent)
+local TAP_SLOP = 12         -- geser lebih dari ini dianggap muter kamera, bukan tap (px)
+local PICK_PAD = 0.6        -- toleransi ukuran part saat di-tap (stud)
+local PICK_SCREEN = 40      -- part kecil di sekitar titik tap ikut masuk pilihan (px)
+local BIG_SIZE = 20         -- part lebih besar dari ini (jalan, lantai) ditaruh paling belakang
+local MAX_PICKS = 10
+
+-- ===================== HELPER UI =====================
+local function mk(class, props, parent)
 	local obj = Instance.new(class)
 	for k, v in pairs(props) do
 		obj[k] = v
@@ -53,280 +76,1311 @@ local function create(class, props, parent)
 	return obj
 end
 
-local function round(obj, radius)
-	create("UICorner", { CornerRadius = UDim.new(0, radius) }, obj)
+local function corner(obj, radius)
+	return mk("UICorner", { CornerRadius = UDim.new(0, radius) }, obj)
 end
 
-local function makeButton(parent, text, position, size)
-	local b = create("TextButton", {
-		AutoButtonColor = false,
-		BackgroundColor3 = COLOR.button,
-		BorderSizePixel = 0,
-		Font = Enum.Font.GothamBold,
-		Text = text,
-		TextColor3 = COLOR.text,
-		TextSize = 12,
-		Position = position,
-		Size = size,
-	}, parent)
-	round(b, 6)
+local function stroke(obj)
+	return mk("UIStroke", {
+		Color = PAL.stroke,
+		Thickness = 1,
+		ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+	}, obj)
+end
 
-	b.MouseEnter:Connect(function()
-		if not b:GetAttribute("On") then
-			b.BackgroundColor3 = COLOR.hover
+local function pad(obj, top, bottom, left, right)
+	return mk("UIPadding", {
+		PaddingTop = UDim.new(0, top),
+		PaddingBottom = UDim.new(0, bottom),
+		PaddingLeft = UDim.new(0, left),
+		PaddingRight = UDim.new(0, right),
+	}, obj)
+end
+
+local function tw(obj, time, props, style, direction)
+	local t = TweenService:Create(
+		obj,
+		TweenInfo.new(time, style or Enum.EasingStyle.Quad, direction or Enum.EasingDirection.Out),
+		props
+	)
+	t:Play()
+	return t
+end
+
+local function hover(obj, onEnter, onLeave)
+	obj.MouseEnter:Connect(onEnter)
+	obj.MouseLeave:Connect(onLeave)
+end
+
+-- ===================== PARENT GUI =====================
+local function guiParents()
+	local list = {}
+	if typeof(gethui) == "function" then
+		local ok, h = pcall(gethui)
+		if ok and h then table.insert(list, h) end
+	end
+	local ok, core = pcall(game.GetService, game, "CoreGui")
+	if ok and core then table.insert(list, core) end
+	table.insert(list, playerGui)
+	return list
+end
+
+for _, parent in ipairs(guiParents()) do
+	for _, name in ipairs({ META.guiName, "AutoCollectIntro_SCFYL" }) do
+		pcall(function()
+			local old = parent:FindFirstChild(name)
+			if old then old:Destroy() end
+		end)
+	end
+end
+
+local function newScreenGui(name, extra)
+	local sg = Instance.new("ScreenGui")
+	sg.Name = name
+	sg.ResetOnSpawn = false
+	sg.DisplayOrder = 999
+	sg.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+	for k, v in pairs(extra or {}) do
+		sg[k] = v
+	end
+	for _, parent in ipairs(guiParents()) do
+		if pcall(function() sg.Parent = parent end) and sg.Parent then
+			break
 		end
-	end)
-	b.MouseLeave:Connect(function()
-		if not b:GetAttribute("On") then
-			b.BackgroundColor3 = COLOR.button
-		end
-	end)
-	return b
+	end
+	return sg
 end
 
-local function setToggle(btn, on)
-	btn:SetAttribute("On", on)
-	btn.BackgroundColor3 = on and COLOR.onBg or COLOR.button
-	btn.TextColor3 = on and COLOR.onText or COLOR.text
-end
+local gui = newScreenGui(META.guiName)
 
-local function getChar()
-	local chr = player.Character
-	local hum = chr and chr:FindFirstChildOfClass("Humanoid")
-	local root = chr and chr:FindFirstChild("HumanoidRootPart")
-	return chr, hum, root
-end
-
-for _, name in ipairs({ "AutoCollectGui_SCFYL", "AutoCollectIntro_SCFYL" }) do
-	local old = playerGui:FindFirstChild(name)
-	if old then old:Destroy() end
-end
-
-local gui = create("ScreenGui", {
-	Name = "AutoCollectGui_SCFYL",
-	ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
-	ResetOnSpawn = false,
-}, playerGui)
-
-local WIDTH = 230
-local HEADER = 30
-local FULL_SIZE = UDim2.new(0, WIDTH, 0, 310)
-local MINI_SIZE = UDim2.new(0, WIDTH, 0, HEADER + 22)
-
-local frame = create("Frame", {
-	Name = "Main",
-	Active = true,
-	BackgroundColor3 = COLOR.bg,
+-- ===================== WINDOW =====================
+local root = mk("CanvasGroup", {
+	AnchorPoint = Vector2.new(1, 0),
+	Position = UDim2.new(1, -16, 0, 16),
+	Size = UDim2.new(0, 132, 0, 0),
+	AutomaticSize = Enum.AutomaticSize.Y,
+	BackgroundColor3 = PAL.bg,
 	BorderSizePixel = 0,
-	ClipsDescendants = true,
+	GroupTransparency = 1,
 	Visible = false,
-	Position = UDim2.new(0.08, 0, 0.3, 0),
-	Size = FULL_SIZE,
 }, gui)
-round(frame, 10)
-create("UIStroke", { Color = COLOR.stroke, Thickness = 1 }, frame)
+corner(root, 10)
+stroke(root)
+pad(root, 8, 8, 8, 8)
+mk("UIListLayout", { Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder }, root)
 
-local header = create("Frame", {
+local header = mk("Frame", {
+	Active = true,
 	BackgroundTransparency = 1,
-	Size = UDim2.new(1, 0, 0, HEADER),
-}, frame)
+	Size = UDim2.new(1, 0, 0, 16),
+	LayoutOrder = 1,
+}, root)
 
-create("TextLabel", {
+mk("TextLabel", {
 	BackgroundTransparency = 1,
-	Font = Enum.Font.GothamBold,
-	Text = "AUTO COLLECT",
-	TextColor3 = COLOR.text,
-	TextSize = 12,
+	Font = Enum.Font.GothamMedium,
+	Text = META.version,
+	TextColor3 = PAL.muted,
+	TextSize = 10,
 	TextXAlignment = Enum.TextXAlignment.Left,
-	Position = UDim2.new(0, 12, 0, 0),
-	Size = UDim2.new(0, 120, 0, HEADER),
+	Size = UDim2.new(1, -34, 1, 0),
 }, header)
 
-local function headerButton(text, xOffset, size)
-	local b = create("TextButton", {
+local function headBtn(text, xOffset)
+	local b = mk("TextButton", {
 		AutoButtonColor = false,
 		BackgroundTransparency = 1,
 		Font = Enum.Font.GothamBold,
 		Text = text,
-		TextColor3 = COLOR.dim,
-		TextSize = size or 15,
-		Position = UDim2.new(1, xOffset, 0, 4),
-		Size = UDim2.new(0, 22, 0, 22),
+		TextColor3 = PAL.muted,
+		TextSize = 12,
+		Position = UDim2.new(1, xOffset, 0, 0),
+		Size = UDim2.new(0, 16, 0, 16),
 	}, header)
-	b.MouseEnter:Connect(function() b.TextColor3 = COLOR.text end)
-	b.MouseLeave:Connect(function()
-		if not b:GetAttribute("On") then
-			b.TextColor3 = COLOR.dim
-		end
-	end)
+	hover(b, function() b.TextColor3 = PAL.text end, function() b.TextColor3 = PAL.muted end)
 	return b
 end
 
-local closeBtn = headerButton("×", -28, 17)
-local miniBtn  = headerButton("–", -50)
-local infoBtn  = headerButton("i", -72, 13)
+local minBtn = headBtn("-", -34)
+local closeBtn = headBtn("x", -16)
 
-local divider = create("Frame", {
-	BackgroundColor3 = COLOR.stroke,
-	BorderSizePixel = 0,
-	Position = UDim2.new(0, 0, 0, HEADER),
-	Size = UDim2.new(1, 0, 0, 1),
-}, frame)
-
-local miniStatus = create("TextLabel", {
+local body = mk("Frame", {
 	BackgroundTransparency = 1,
-	Font = Enum.Font.GothamMedium,
-	Text = "Idle | 0/10",
-	TextColor3 = COLOR.dim,
-	TextScaled = true,
-	TextWrapped = false,
-	TextXAlignment = Enum.TextXAlignment.Center,
-	Visible = false,
-	Position = UDim2.new(0, 12, 0, HEADER + 2),
-	Size = UDim2.new(1, -24, 0, 14),
-}, frame)
-create("UITextSizeConstraint", { MaxTextSize = 10, MinTextSize = 7 }, miniStatus)
+	Size = UDim2.new(1, 0, 0, 0),
+	AutomaticSize = Enum.AutomaticSize.Y,
+	LayoutOrder = 2,
+}, root)
+mk("UIListLayout", { Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder }, body)
 
-local body = create("Frame", {
-	Name = "Body",
-	BackgroundTransparency = 1,
-	Position = UDim2.new(0, 10, 0, HEADER + 8),
-	Size = UDim2.new(1, -20, 1, -(HEADER + 16)),
-}, frame)
-
-local ROW = 28
-
-local function section(y, text)
-	create("TextLabel", {
-		BackgroundTransparency = 1,
-		Font = Enum.Font.GothamBold,
-		Text = text,
-		TextColor3 = COLOR.dim,
-		TextSize = 10,
-		TextXAlignment = Enum.TextXAlignment.Left,
-		Position = UDim2.new(0, 2, 0, y),
-		Size = UDim2.new(1, 0, 0, 14),
-	}, body)
-end
-
-section(0, "MARK")
-local itemBtn = makeButton(body, "+ITEM", UDim2.new(0, 0, 0, 16), UDim2.new(0, 102, 0, ROW))
-local dropBtn = makeButton(body, "+DROP", UDim2.new(0, 108, 0, 16), UDim2.new(0, 102, 0, ROW))
-
-section(52, "COLLECT")
-local collectBtn = makeButton(body, "AUTO", UDim2.new(0, 0, 0, 68), UDim2.new(0, 100, 0, ROW))
-
-local tpBtn = makeButton(body, "TP DROP", UDim2.new(0, 106, 0, 68), UDim2.new(0, 104, 0, ROW))
-
-local counterLabel = create("TextLabel", {
-	BackgroundColor3 = COLOR.panel,
+local statusBox = mk("Frame", {
+	BackgroundColor3 = PAL.panel,
 	BorderSizePixel = 0,
-	Font = Enum.Font.GothamBold,
-	Text = "Sentuh: 0",
-	TextColor3 = COLOR.text,
-	TextSize = 11,
-	Position = UDim2.new(0, 0, 0, 102),
-	Size = UDim2.new(0, 80, 0, 22),
+	Size = UDim2.new(1, 0, 0, 24),
+	LayoutOrder = 0,
 }, body)
-round(counterLabel, 6)
+corner(statusBox, 6)
+stroke(statusBox)
 
-local statusLabel = create("TextLabel", {
+local statusDot = mk("Frame", {
+	AnchorPoint = Vector2.new(0, 0.5),
+	BackgroundColor3 = PAL.muted,
+	BorderSizePixel = 0,
+	Position = UDim2.new(0, 8, 0.5, 0),
+	Size = UDim2.new(0, 6, 0, 6),
+}, statusBox)
+corner(statusDot, 3)
+
+local statusLbl = mk("TextLabel", {
 	BackgroundTransparency = 1,
-	Font = Enum.Font.GothamMedium,
+	Font = Enum.Font.Gotham,
 	Text = "Idle",
-	TextColor3 = COLOR.dim,
+	TextColor3 = PAL.text,
 	TextSize = 10,
 	TextTruncate = Enum.TextTruncate.AtEnd,
 	TextXAlignment = Enum.TextXAlignment.Left,
-	Position = UDim2.new(0, 88, 0, 102),
-	Size = UDim2.new(1, -88, 0, 22),
-}, body)
+	Position = UDim2.new(0, 20, 0, 0),
+	Size = UDim2.new(1, -24, 1, 0),
+}, statusBox)
 
-section(132, "LIST")
-local list = create("ScrollingFrame", {
-	BackgroundTransparency = 1,
+local mainBtn = mk("TextButton", {
+	AutoButtonColor = false,
+	BackgroundColor3 = PAL.white,
 	BorderSizePixel = 0,
-	ScrollBarThickness = 2,
-	ScrollBarImageColor3 = COLOR.dim,
-	AutomaticCanvasSize = Enum.AutomaticSize.Y,
-	CanvasSize = UDim2.new(0, 0, 0, 0),
-	Position = UDim2.new(0, 0, 0, 150),
-	Size = UDim2.new(1, 0, 1, -150),
+	Font = Enum.Font.GothamBold,
+	Text = "START [F1]",
+	TextColor3 = PAL.dark,
+	TextSize = 11,
+	Size = UDim2.new(1, 0, 0, 28),
+	LayoutOrder = 1,
 }, body)
-create("UIListLayout", {
-	Padding = UDim.new(0, 4),
-	SortOrder = Enum.SortOrder.LayoutOrder,
-}, list)
+corner(mainBtn, 6)
 
-local INFO = {
-	{ "+ITEM", "Tekan, lalu tap item di map. Semua part dengan nama yang sama ikut ditandai. Bisa nandain beberapa jenis item." },
-	{ "+DROP", "Tekan, lalu tap tempat setor di map. Ini cuma nandain posisi." },
-	{ "AUTO", "Mulai / stop. Karakter teleport di luar box item terdekat, lalu jalan masuk. Kalau tas penuh (x/10 Pakete), otomatis teleport ke drop yang udah ditandai buat setor, lalu lanjut ambil lagi. Tandai +DROP dulu." },
-	{ "TP DROP", "Teleport ke tempat drop yang udah ditandai. Pakai manual kapan aja kamu mau setor." },
-	{ "PAKETE x/10", "Dibaca langsung dari tulisan counter di game. Kalau gak ketemu, tampil jumlah item yang dicoba script." },
-	{ "×", "Di list: hapus tanda item atau drop itu." },
-	{ "SIMPAN", "Tanda item, drop, dan posisi panel otomatis tersimpan." },
-}
+local running = false
+local mainHovered = false
 
-local infoView = create("ScrollingFrame", {
-	Name = "Info",
-	BackgroundTransparency = 1,
-	BorderSizePixel = 0,
-	Visible = false,
-	ScrollBarThickness = 2,
-	ScrollBarImageColor3 = COLOR.dim,
-	AutomaticCanvasSize = Enum.AutomaticSize.Y,
-	CanvasSize = UDim2.new(0, 0, 0, 0),
-	Position = body.Position,
-	Size = UDim2.new(1, -20, 1, -(HEADER + 16 + 24)),
-}, frame)
-create("UIListLayout", {
-	Padding = UDim.new(0, 8),
-	SortOrder = Enum.SortOrder.LayoutOrder,
-}, infoView)
-
-for i, entry in ipairs(INFO) do
-	create("TextLabel", {
-		BackgroundTransparency = 1,
-		Font = Enum.Font.Gotham,
-		RichText = true,
-		Text = string.format('<b><font color="#EBEBEB">%s</font></b>\n%s', entry[1], entry[2]),
-		TextColor3 = COLOR.dim,
-		TextSize = 11,
-		TextWrapped = true,
-		TextXAlignment = Enum.TextXAlignment.Left,
-		TextYAlignment = Enum.TextYAlignment.Top,
-		AutomaticSize = Enum.AutomaticSize.Y,
-		LayoutOrder = i,
-		Size = UDim2.new(1, -8, 0, 0),
-	}, infoView)
+local function paintMain()
+	mainBtn.Text = running and "STOP [F1]" or "START [F1]"
+	mainBtn.TextColor3 = running and PAL.text or PAL.dark
+	if running then
+		mainBtn.BackgroundColor3 = mainHovered and PAL.stopHover or PAL.stop
+	else
+		mainBtn.BackgroundColor3 = mainHovered and PAL.whiteHover or PAL.white
+	end
+	statusDot.BackgroundColor3 = running and PAL.ok or PAL.muted
 end
 
-local footerLine = create("Frame", {
-	BackgroundColor3 = COLOR.stroke,
-	BorderSizePixel = 0,
-	Visible = false,
-	Position = UDim2.new(0, 0, 1, -26),
-	Size = UDim2.new(1, 0, 0, 1),
-}, frame)
+hover(mainBtn,
+	function() mainHovered = true paintMain() end,
+	function() mainHovered = false paintMain() end)
 
-local footer = create("TextLabel", {
+local function fieldTitle(holder, title)
+	local lbl = mk("TextLabel", {
+		AnchorPoint = Vector2.new(0.5, 0),
+		Position = UDim2.new(0.5, 0, 0, 0),
+		Size = UDim2.new(0, 0, 0, 14),
+		AutomaticSize = Enum.AutomaticSize.X,
+		BackgroundColor3 = PAL.bg,
+		BorderSizePixel = 0,
+		Font = Enum.Font.GothamMedium,
+		Text = title,
+		TextColor3 = PAL.muted,
+		TextSize = 10,
+		ZIndex = 3,
+	}, holder)
+	pad(lbl, 0, 0, 5, 5)
+	return lbl
+end
+
+local function field(title, order, clickable)
+	local holder = mk("Frame", {
+		BackgroundTransparency = 1,
+		Size = UDim2.new(1, 0, 0, 41),
+		LayoutOrder = order,
+	}, body)
+	fieldTitle(holder, title)
+
+	local box = mk(clickable and "TextButton" or "Frame", {
+		BackgroundTransparency = 1,
+		Position = UDim2.new(0, 0, 0, 7),
+		Size = UDim2.new(1, 0, 0, 34),
+	}, holder)
+	if clickable then
+		box.Text = ""
+		box.AutoButtonColor = false
+	end
+	corner(box, 6)
+	local fieldStroke = stroke(box)
+
+	local val
+	if clickable then
+		val = mk("TextLabel", {
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Position = UDim2.new(0.5, 0, 0.5, 3),
+			Size = UDim2.new(1, -12, 0, 20),
+			BackgroundColor3 = PAL.pill,
+			BorderSizePixel = 0,
+			Font = Enum.Font.GothamBold,
+			Text = "",
+			TextColor3 = PAL.text,
+			TextSize = 10,
+			TextTruncate = Enum.TextTruncate.AtEnd,
+		}, box)
+		corner(val, 5)
+		pad(val, 0, 0, 4, 4)
+		hover(box, function()
+			fieldStroke.Color = PAL.strokeHover
+			val.BackgroundColor3 = PAL.pillHover
+		end, function()
+			fieldStroke.Color = PAL.stroke
+			val.BackgroundColor3 = PAL.pill
+		end)
+	else
+		hover(box,
+			function() fieldStroke.Color = PAL.strokeHover end,
+			function() fieldStroke.Color = PAL.stroke end)
+	end
+	return holder, box, val
+end
+
+local _, itemBox, itemVal = field("Item", 3, true)
+local pickHolder, pickBox = field("Pick", 4, false)
+local confirmHolder, confirmBox, confirmVal = field("Add", 5, true)
+local _, dropField = field("Drop", 6, false)
+
+-- dua pill bersebelahan di dalam field Drop
+local function halfPill(anchor, position)
+	local b = mk("TextButton", {
+		AutoButtonColor = false,
+		AnchorPoint = anchor,
+		Position = position,
+		Size = UDim2.new(0.5, -8, 0, 20),
+		BackgroundColor3 = PAL.pill,
+		BorderSizePixel = 0,
+		Font = Enum.Font.GothamBold,
+		Text = "",
+		TextColor3 = PAL.text,
+		TextSize = 10,
+	}, dropField)
+	corner(b, 5)
+	hover(b,
+		function() b.BackgroundColor3 = PAL.pillHover end,
+		function() b.BackgroundColor3 = PAL.pill end)
+	return b
+end
+
+local dropBtn = halfPill(Vector2.new(0, 0.5), UDim2.new(0, 6, 0.5, 3)) -- kiri: tandai drop
+local tpBtn = halfPill(Vector2.new(1, 0.5), UDim2.new(1, -6, 0.5, 3))  -- kanan: teleport ke drop
+pickHolder.Visible = false
+confirmHolder.Visible = false
+
+local function stepBtn(text, position, anchor)
+	local b = mk("TextButton", {
+		AutoButtonColor = false,
+		AnchorPoint = anchor,
+		Position = position,
+		Size = UDim2.new(0, 20, 0, 20),
+		BackgroundColor3 = PAL.pill,
+		BorderSizePixel = 0,
+		Font = Enum.Font.GothamBold,
+		Text = text,
+		TextColor3 = PAL.text,
+		TextSize = 12,
+	}, pickBox)
+	corner(b, 5)
+	hover(b,
+		function() b.BackgroundColor3 = PAL.pillHover end,
+		function() b.BackgroundColor3 = PAL.pill end)
+	return b
+end
+
+local prevBtn = stepBtn("<", UDim2.new(0, 6, 0.5, 3), Vector2.new(0, 0.5))
+local nextBtn = stepBtn(">", UDim2.new(1, -6, 0.5, 3), Vector2.new(1, 0.5))
+local pickVal = mk("TextLabel", {
+	AnchorPoint = Vector2.new(0.5, 0.5),
+	Position = UDim2.new(0.5, 0, 0.5, 3),
+	Size = UDim2.new(0, 36, 0, 20),
 	BackgroundTransparency = 1,
-	Font = Enum.Font.GothamMedium,
-	Text = "Script by Kayl",
-	TextColor3 = COLOR.dim,
-	TextSize = 10,
-	Visible = false,
-	Position = UDim2.new(0, 0, 1, -25),
-	Size = UDim2.new(1, 0, 0, 24),
-}, frame)
+	Font = Enum.Font.GothamBold,
+	Text = "0/0",
+	TextColor3 = PAL.text,
+	TextSize = 11,
+}, pickBox)
 
+-- daftar yang ditandai (fieldset dengan tinggi otomatis)
+local listHolder = mk("Frame", {
+	BackgroundTransparency = 1,
+	Size = UDim2.new(1, 0, 0, 0),
+	AutomaticSize = Enum.AutomaticSize.Y,
+	LayoutOrder = 9,
+	Visible = false,
+}, body)
+fieldTitle(listHolder, "Marked")
+local listBox = mk("Frame", {
+	BackgroundTransparency = 1,
+	Position = UDim2.new(0, 0, 0, 7),
+	Size = UDim2.new(1, 0, 0, 0),
+	AutomaticSize = Enum.AutomaticSize.Y,
+}, listHolder)
+corner(listBox, 6)
+stroke(listBox)
+pad(listBox, 11, 6, 6, 6)
+mk("UIListLayout", { Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder }, listBox)
+
+-- ===================== STATE =====================
 local connections = {}
 local function track(conn)
 	table.insert(connections, conn)
 	return conn
 end
 
+local marks = {}       -- [key] = mark
+local marksByBase = {} -- [nama tanpa angka] = { mark, ... }
+local candidates = {}  -- [part] = mark
+local skipped = setmetatable({}, { __mode = "k" })
+
+local marking = nil
+local picks = {}
+local pickIndex = 1
+local collectToken = 0
+local dropPos = nil
+local dropName = nil
+local dropRow = nil
+local statusText = "Idle"
+local flashUntil = 0
+local saveConfig = function() end
+local hazards = {}  -- part kill / lava yang ketemu saat scan
+local startPos = nil
+
+local function refreshStatus()
+	if os.clock() >= flashUntil then
+		statusLbl.Text = statusText
+	end
+end
+
+local function setStatus(text)
+	statusText = text
+	refreshStatus()
+end
+
+local function flashStatus(text)
+	flashUntil = os.clock() + 1.5
+	statusLbl.Text = text
+	task.delay(1.55, refreshStatus)
+end
+
+local function paintFields()
+	local total = 0
+	for _ in pairs(marks) do total += 1 end
+
+	if marking == "item" then
+		itemVal.Text = "Cancel"
+		itemVal.TextColor3 = PAL.text
+	else
+		itemVal.Text = total > 0 and (total .. " marked") or "Add"
+		itemVal.TextColor3 = total > 0 and PAL.ok or PAL.text
+	end
+
+	if marking == "drop" then
+		dropBtn.Text = "Cancel"
+		dropBtn.TextColor3 = PAL.text
+	else
+		dropBtn.Text = dropPos and "Saved" or "Set"
+		dropBtn.TextColor3 = dropPos and PAL.ok or PAL.text
+	end
+
+	tpBtn.Text = "To drop"
+	tpBtn.TextColor3 = dropPos and PAL.text or PAL.muted
+end
+
+-- ===================== ATURAN NAMA =====================
+-- Nama pasaran: gak cukup dicocokkan lewat nama saja
+local GENERIC = {
+	part = true, meshpart = true, union = true, unionoperation = true,
+	handle = true, hitbox = true, main = true, primarypart = true,
+	touch = true, mesh = true, block = true,
+}
+
+-- "hitbox_9" -> "hitbox", true
+local function baseOf(name)
+	local base = (name:gsub("[%s_%-%.]*%d+$", ""))
+	return base, base ~= name
+end
+
+local function isGeneric(base)
+	return base == "" or GENERIC[(base:lower():gsub("[%s_%-]+", ""))] == true
+end
+
+local function meshOf(part)
+	if part:IsA("MeshPart") then
+		return part.MeshId
+	end
+	return ""
+end
+
+local function parentBase(part)
+	local p = part.Parent
+	if not p or p == workspace then
+		return ""
+	end
+	return (baseOf(p.Name))
+end
+
+local function describe(part)
+	local base, numbered = baseOf(part.Name)
+	local strict = isGeneric(base)
+	local s = part.Size
+	local m = {
+		name = part.Name,
+		base = base,
+		numbered = numbered,
+		strict = strict,
+		class = part.ClassName,
+		parent = parentBase(part),
+		size = { s.X, s.Y, s.Z },
+		mesh = meshOf(part),
+		visible = part.Transparency < 0.99,
+	}
+	local sizeKey = string.format("%.1fx%.1fx%.1f", s.X, s.Y, s.Z)
+	if strict then
+		m.key = table.concat({ base, m.class, m.parent, sizeKey, m.mesh }, "|")
+		m.label = (m.parent ~= "" and (m.parent .. "/") or "") .. part.Name
+	elseif numbered then
+		m.key = table.concat({ base, m.class, sizeKey }, "|")
+		m.label = base .. "*"
+	else
+		m.key = part.Name
+		m.label = part.Name
+	end
+	return m
+end
+
+local function sameSize(part, size)
+	local s = part.Size
+	return math.abs(s.X - size[1]) <= math.max(0.2, size[1] * 0.15)
+		and math.abs(s.Y - size[2]) <= math.max(0.2, size[2] * 0.15)
+		and math.abs(s.Z - size[3]) <= math.max(0.2, size[3] * 0.15)
+end
+
+local function matchMark(part, base, m)
+	if m.exact then -- tanda dari config versi lama
+		return part.Name == m.name
+	end
+	if m.strict then
+		return part.ClassName == m.class
+			and sameSize(part, m.size)
+			and parentBase(part) == m.parent
+			and meshOf(part) == m.mesh
+	end
+	if m.numbered then
+		return part.ClassName == m.class and sameSize(part, m.size)
+	end
+	return part.Name == m.name
+		or (base == m.base and part.ClassName == m.class and sameSize(part, m.size))
+end
+
+local function isPlayerPart(part)
+	local model = part:FindFirstAncestorOfClass("Model")
+	while model do
+		if Players:GetPlayerFromCharacter(model) then
+			return true
+		end
+		model = model:FindFirstAncestorOfClass("Model")
+	end
+	return false
+end
+
+local function markFor(inst)
+	if not inst:IsA("BasePart") then
+		return nil
+	end
+	local base = baseOf(inst.Name)
+	local group = marksByBase[base]
+	if not group then
+		return nil
+	end
+	for _, m in ipairs(group) do
+		if matchMark(inst, base, m) then
+			if isPlayerPart(inst) or inst:FindFirstAncestorOfClass("Tool") then
+				return nil
+			end
+			return m
+		end
+	end
+	return nil
+end
+
+-- ===================== KEAMANAN =====================
+local HAZARD_WORDS = { "kill", "lava", "death", "void", "damage", "acid", "spike" }
+
+local function isHazard(inst)
+	local name = inst.Name:lower()
+	local p = inst.Parent
+	if p and p ~= workspace then
+		name = name .. " " .. p.Name:lower()
+	end
+	name = name:gsub("skill", "")
+	for _, word in ipairs(HAZARD_WORDS) do
+		if name:find(word, 1, true) then
+			return true
+		end
+	end
+	return false
+end
+
+local function nearHazard(pos)
+	for part in pairs(hazards) do
+		if not part:IsDescendantOf(workspace) then
+			hazards[part] = nil
+		else
+			local o = part.CFrame:PointToObjectSpace(pos)
+			local s = part.Size
+			if math.abs(o.X) <= s.X / 2 + HAZARD_GAP
+				and math.abs(o.Y) <= s.Y / 2 + HAZARD_GAP
+				and math.abs(o.Z) <= s.Z / 2 + HAZARD_GAP then
+				return true
+			end
+		end
+	end
+	return false
+end
+
+-- tinggi lantai aman tepat di bawah item (nil = void / lava)
+local function floorBelow(part)
+	local ignore = { part }
+	if player.Character then
+		table.insert(ignore, player.Character)
+	end
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	params.FilterDescendantsInstances = ignore
+	params.RespectCanCollide = true
+
+	local up = math.max(part.Size.Y / 2 + 0.5, 1.5)
+	local hit = workspace:Raycast(part.Position + Vector3.new(0, up, 0), Vector3.new(0, -(up + SAFE_DEPTH), 0), params)
+	if hit and hit.Material ~= Enum.Material.CrackedLava and not isHazard(hit.Instance) then
+		return hit.Position.Y
+	end
+	return nil
+end
+
+-- ketinggian masuk akal dibanding tempat START dan Drop
+local function sensibleHeight(y)
+	if y <= workspace.FallenPartsDestroyHeight + 20 then
+		return false
+	end
+	local low = startPos and startPos.Y
+	if not low then
+		return true
+	end
+	local high = low
+	if dropPos then
+		low = math.min(low, dropPos.Y)
+		high = math.max(high, dropPos.Y)
+	end
+	return y >= low - MAX_DOWN and y <= high + MAX_UP
+end
+
+-- nil = aman, selain itu alasan kenapa di-skip
+local function unsafeReason(part)
+	if not sensibleHeight(part.Position.Y) then
+		return "height"
+	end
+	if isHazard(part) or nearHazard(part.Position) then
+		return "hazard"
+	end
+	if not floorBelow(part) then
+		return "no floor"
+	end
+	return nil
+end
+
+-- ===================== SCAN =====================
+local scanning = false
+
+local function scan()
+	if scanning or next(marks) == nil then
+		return
+	end
+	scanning = true
+	for i, inst in ipairs(workspace:GetDescendants()) do
+		local m = markFor(inst)
+		if m then
+			candidates[inst] = m
+		end
+		if inst:IsA("BasePart") and isHazard(inst) then
+			hazards[inst] = true
+		end
+		if i % 3000 == 0 then
+			task.wait()
+		end
+	end
+	scanning = false
+end
+
+local function rescanAll()
+	table.clear(candidates)
+	task.spawn(function()
+		while scanning do task.wait() end
+		scan()
+	end)
+end
+
+track(workspace.DescendantAdded:Connect(function(inst)
+	if next(marks) then
+		task.defer(function()
+			if inst:IsA("BasePart") and isHazard(inst) then
+				hazards[inst] = true
+			end
+			local m = markFor(inst)
+			if m then
+				candidates[inst] = m
+			end
+		end)
+	end
+end))
+
+local function isGone(part, m)
+	if not part:IsDescendantOf(workspace) then
+		return true
+	end
+	return m.visible and part.Transparency >= 0.99
+end
+
+-- ===================== PILIH PART (tembus CanQuery) =====================
+-- workspace:Raycast melewati part yang CanQuery = false (umum untuk koin),
+-- makanya tap dulu selalu "nembus" ke jalan. Di sini ray dihitung sendiri.
+local function slab(o, d, h, tMin, tMax)
+	if math.abs(d) < 1e-8 then
+		if math.abs(o) > h then
+			return 1, 0
+		end
+		return tMin, tMax
+	end
+	local a, b = (-h - o) / d, (h - o) / d
+	if a > b then a, b = b, a end
+	return math.max(tMin, a), math.min(tMax, b)
+end
+
+local function rayHit(origin, dir, part)
+	local cf, s = part.CFrame, part.Size
+	local o = cf:PointToObjectSpace(origin)
+	local d = cf:VectorToObjectSpace(dir)
+	local tMin, tMax = -math.huge, math.huge
+	tMin, tMax = slab(o.X, d.X, s.X / 2 + PICK_PAD, tMin, tMax)
+	tMin, tMax = slab(o.Y, d.Y, s.Y / 2 + PICK_PAD, tMin, tMax)
+	tMin, tMax = slab(o.Z, d.Z, s.Z / 2 + PICK_PAD, tMin, tMax)
+	if tMax >= tMin and tMax >= 0 then
+		return math.max(tMin, 0)
+	end
+	return nil
+end
+
+local function isInteractive(part)
+	return part:FindFirstChildOfClass("TouchTransmitter") ~= nil
+		or part:FindFirstChildWhichIsA("ClickDetector", true) ~= nil
+		or part:FindFirstChildWhichIsA("ProximityPrompt", true) ~= nil
+end
+
+local function worldRay(screenPos)
+	local cam = workspace.CurrentCamera
+	local ray = cam:ScreenPointToRay(screenPos.X, screenPos.Y)
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	params.FilterDescendantsInstances = { player.Character }
+	local result = workspace:Raycast(ray.Origin, ray.Direction * 1000, params)
+	return cam, ray, result
+end
+
+local function findPicks(screenPos)
+	local cam, ray, result = worldRay(screenPos)
+	local tap = Vector2.new(screenPos.X, screenPos.Y)
+
+	-- benda padat yang kelihatan membatasi jarak, biar item di balik tembok gak kepilih
+	local limit = 1000
+	if result then
+		local hit = result.Instance
+		if hit:IsA("Terrain") or (hit.CanCollide and hit.Transparency < 0.5) then
+			limit = result.Distance + 6
+		end
+	end
+
+	local found = {}
+	local character = player.Character
+	for _, inst in ipairs(workspace:GetDescendants()) do
+		if not inst:IsA("BasePart") or inst:IsA("Terrain") then
+			continue
+		end
+		if character and inst:IsDescendantOf(character) then
+			continue
+		end
+
+		local size = inst.Size
+		local big = math.max(size.X, size.Y, size.Z) > BIG_SIZE
+		local t = rayHit(ray.Origin, ray.Direction, inst)
+		local onRay = t ~= nil and t <= limit
+		local near = false
+
+		if not onRay and not big then
+			local sp, visible = cam:WorldToScreenPoint(inst.Position)
+			if visible and sp.Z <= limit and (Vector2.new(sp.X, sp.Y) - tap).Magnitude <= PICK_SCREEN then
+				near = true
+				t = sp.Z
+			end
+		end
+
+		if (onRay or near) and not isPlayerPart(inst) and not inst:FindFirstAncestorOfClass("Tool") then
+			local rank
+			if big then
+				rank = 4
+			elseif isInteractive(inst) then
+				rank = 1
+			else
+				rank = onRay and 2 or 3
+			end
+			table.insert(found, { part = inst, rank = rank, dist = t })
+		end
+	end
+
+	table.sort(found, function(a, b)
+		if a.rank ~= b.rank then
+			return a.rank < b.rank
+		end
+		return a.dist < b.dist
+	end)
+
+	local out, seen = {}, {}
+	for _, f in ipairs(found) do
+		local m = describe(f.part)
+		if not seen[m.key] then
+			seen[m.key] = true
+			table.insert(out, { part = f.part, mark = m })
+			if #out >= MAX_PICKS then break end
+		end
+	end
+	return out
+end
+
+-- kotak penanda part yang lagi dipilih (tetap muncul walau part-nya invisible)
+local selection = mk("SelectionBox", {
+	Color3 = PAL.ok,
+	LineThickness = 0.08,
+	SurfaceColor3 = PAL.ok,
+	SurfaceTransparency = 0.7,
+}, gui)
+
+local function showPick()
+	local p = picks[pickIndex]
+	pickHolder.Visible = p ~= nil
+	confirmHolder.Visible = p ~= nil
+	selection.Adornee = p and p.part or nil
+	if not p then
+		return
+	end
+	pickVal.Text = pickIndex .. "/" .. #picks
+	prevBtn.TextColor3 = pickIndex > 1 and PAL.text or PAL.muted
+	nextBtn.TextColor3 = pickIndex < #picks and PAL.text or PAL.muted
+	confirmVal.Text = p.mark.label
+	confirmVal.TextColor3 = PAL.ok
+end
+
+local function clearPicks()
+	table.clear(picks)
+	pickIndex = 1
+	showPick()
+end
+
+local function setMarking(mode)
+	marking = mode
+	clearPicks()
+	paintFields()
+	if mode == "item" then
+		setStatus("Tap an item")
+	elseif mode == "drop" then
+		setStatus("Tap drop spot")
+	elseif not running then
+		setStatus("Idle")
+	else
+		setStatus("Working")
+	end
+end
+
+-- ===================== DAFTAR =====================
+local rows = {}
+
+local function naturalKey(s)
+	return (s:lower():gsub("%d+", function(d)
+		return string.rep("0", math.max(0, 12 - #d)) .. d
+	end))
+end
+
+local function sortRows()
+	for i = #rows, 1, -1 do
+		if not rows[i].frame.Parent then
+			table.remove(rows, i)
+		end
+	end
+	table.sort(rows, function(a, b) return a.key < b.key end)
+	for i, row in ipairs(rows) do
+		row.frame.LayoutOrder = i
+	end
+	listHolder.Visible = #rows > 0
+end
+
+local function addRow(text, onDelete)
+	local frame = mk("Frame", {
+		BackgroundColor3 = PAL.pill,
+		BorderSizePixel = 0,
+		Size = UDim2.new(1, 0, 0, 20),
+	}, listBox)
+	corner(frame, 5)
+
+	local lbl = mk("TextLabel", {
+		BackgroundTransparency = 1,
+		Font = Enum.Font.GothamBold,
+		Text = text,
+		TextColor3 = PAL.text,
+		TextSize = 10,
+		TextTruncate = Enum.TextTruncate.AtEnd,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		Position = UDim2.new(0, 6, 0, 0),
+		Size = UDim2.new(1, -24, 1, 0),
+	}, frame)
+
+	local delBtn = mk("TextButton", {
+		BackgroundTransparency = 1,
+		Font = Enum.Font.GothamBold,
+		Text = "x",
+		TextColor3 = PAL.muted,
+		TextSize = 12,
+		Position = UDim2.new(1, -18, 0, 0),
+		Size = UDim2.new(0, 18, 1, 0),
+	}, frame)
+	hover(delBtn,
+		function() delBtn.TextColor3 = PAL.text end,
+		function() delBtn.TextColor3 = PAL.muted end)
+
+	local row = { frame = frame, label = lbl, key = naturalKey(text) }
+	delBtn.MouseButton1Click:Connect(function()
+		onDelete()
+		frame:Destroy()
+		sortRows()
+		paintFields()
+		saveConfig()
+	end)
+
+	table.insert(rows, row)
+	sortRows()
+	return row
+end
+
+local function addMark(m)
+	if marks[m.key] then
+		return false
+	end
+	marks[m.key] = m
+	marksByBase[m.base] = marksByBase[m.base] or {}
+	table.insert(marksByBase[m.base], m)
+
+	m.row = addRow(m.label, function()
+		marks[m.key] = nil
+		local group = marksByBase[m.base]
+		table.remove(group, table.find(group, m))
+		if #group == 0 then
+			marksByBase[m.base] = nil
+		end
+		rescanAll()
+	end)
+
+	rescanAll()
+	paintFields()
+	return true
+end
+
+local function setDrop(pos, name)
+	if dropRow then
+		dropRow.frame:Destroy()
+		sortRows()
+	end
+	dropPos = pos
+	dropName = name
+	dropRow = addRow("Drop: " .. name, function()
+		dropPos, dropName, dropRow = nil, nil, nil
+	end)
+	paintFields()
+end
+
+-- ===================== COLLECT =====================
+local function getChar()
+	local chr = player.Character
+	local hum = chr and chr:FindFirstChildOfClass("Humanoid")
+	local hrp = chr and chr:FindFirstChild("HumanoidRootPart")
+	return chr, hum, hrp
+end
+
+local function alive(token)
+	return running and collectToken == token and gui.Parent ~= nil
+end
+
+local function nearestItem(hrp)
+	local now = os.clock()
+	local best, bestMark, bestDist = nil, nil, math.huge
+	local reason = nil
+	for part, m in pairs(candidates) do
+		if not part:IsDescendantOf(workspace) then
+			candidates[part] = nil
+		elseif not isGone(part, m) and (skipped[part] == nil or skipped[part] < now) then
+			local d = (part.Position - hrp.Position).Magnitude
+			if d < bestDist then
+				local why = unsafeReason(part)
+				if why then
+					reason = why
+				else
+					best, bestMark, bestDist = part, m, d
+				end
+			end
+		end
+	end
+	return best, bestMark, reason
+end
+
+local function touch(part, hrp)
+	local chr = hrp.Parent
+	if typeof(firetouchinterest) == "function" and chr then
+		local parts = {}
+		for _, p in ipairs(chr:GetChildren()) do
+			if p:IsA("BasePart") then
+				table.insert(parts, p)
+			end
+		end
+		for _, p in ipairs(parts) do
+			pcall(firetouchinterest, p, part, 0)
+		end
+		RunService.Heartbeat:Wait()
+		for _, p in ipairs(parts) do
+			pcall(firetouchinterest, p, part, 1)
+		end
+	end
+	local click = part:FindFirstChildWhichIsA("ClickDetector", true)
+	if click and typeof(fireclickdetector) == "function" then
+		pcall(fireclickdetector, click)
+	end
+	local prompt = part:FindFirstChildWhichIsA("ProximityPrompt", true)
+		or (part.Parent and part.Parent ~= workspace
+			and part.Parent:FindFirstChildWhichIsA("ProximityPrompt", true))
+	if prompt and typeof(fireproximityprompt) == "function" then
+		pcall(fireproximityprompt, prompt)
+	end
+end
+
+local function teleport(hrp, pos)
+	local chr = hrp.Parent
+	local hum = chr and chr:FindFirstChildOfClass("Humanoid")
+	if hum and hum.SeatPart then
+		hum.Sit = false
+		task.wait(0.1)
+	end
+	hrp.Anchored = false
+	hrp.CFrame = CFrame.new(pos)
+	hrp.AssemblyLinearVelocity = Vector3.zero
+	hrp.AssemblyAngularVelocity = Vector3.zero
+end
+
+-- balik ke tempat yang pasti aman: drop, atau tempat START
+local function goSafe(hrp)
+	local pos = dropPos and (dropPos + Vector3.new(0, 3, 0)) or startPos
+	if hrp and pos then
+		teleport(hrp, pos)
+	end
+end
+
+-- hasil: true = keambil, false = belum, "danger" = berbahaya
+local function collectItem(part, m, token)
+	local _, hum, hrp = getChar()
+	if not hrp or not hum then
+		return false
+	end
+
+	local origin = part.Position
+	local hadTouch = part:FindFirstChildOfClass("TouchTransmitter") ~= nil
+	local couldTouch = part.CanTouch
+
+	local function taken()
+		return isGone(part, m)
+			or (hadTouch and part:FindFirstChildOfClass("TouchTransmitter") == nil)
+			or (couldTouch and not part.CanTouch)
+			or (part.Position - origin).Magnitude > 6
+	end
+
+	local goal = origin + Vector3.new(0, 1.5, 0)
+	local floorY = floorBelow(part) or (origin.Y - 10)
+
+	-- jaring pengaman: kalau ternyata jatuh, langsung ditarik balik
+	local function falling()
+		local _, _, r = getChar()
+		if r and r.Position.Y < floorY - 3 then
+			goSafe(r)
+			return true
+		end
+		return false
+	end
+
+	teleport(hrp, goal)
+	hum:MoveTo(origin) -- sedikit gerak supaya Touched kepicu
+	task.wait(SETTLE_TIME)
+
+	local started = os.clock()
+	local lastTouch = 0
+	while os.clock() - started < PICK_TIMEOUT do
+		if not alive(token) then
+			return false
+		end
+		if falling() then
+			return "danger"
+		end
+		if taken() then
+			return true
+		end
+		if os.clock() - lastTouch > 0.35 then
+			lastTouch = os.clock()
+			local _, _, r = getChar()
+			if r then
+				touch(part, r)
+			end
+		end
+		task.wait()
+	end
+
+	local _, _, r = getChar()
+	if r and (r.Position - goal).Magnitude > 25 then
+		flashStatus("Error: TP blocked")
+	end
+	return taken()
+end
+
+local function teleportToDrop()
+	local _, _, hrp = getChar()
+	if not dropPos or not hrp then
+		return false
+	end
+	teleport(hrp, dropPos + Vector3.new(0, 3, 0))
+	return true
+end
+
+local function collectLoop(token)
+	local lastScan = 0
+	local idleSince = nil
+	local holding = false    -- ada item yang dicoba sejak setor terakhir
+	local streak = 0         -- gagal ambil beruntun
+	local canVanish = false  -- sudah pernah ada item yang hilang setelah diambil
+
+	local function sell()
+		setStatus("Selling")
+		if teleportToDrop() then
+			holding, streak = false, 0
+			task.wait(DROP_WAIT)
+			table.clear(skipped) -- item yang gagal tadi boleh dicoba lagi
+		end
+	end
+
+	local function step()
+		local _, hum, hrp = getChar()
+		if not hrp or not hum or hum.Health <= 0 then
+			setStatus("No character")
+			task.wait(0.5)
+			return
+		end
+
+		local part, m, reason = nearestItem(hrp)
+		if part then
+			idleSince = nil
+			holding = true
+			setStatus("Working")
+			local result = collectItem(part, m, token)
+			if result == true then
+				canVanish = true
+				streak = 0
+				skipped[part] = os.clock() + DONE_TIME
+			elseif alive(token) then
+				skipped[part] = os.clock() + RETRY_TIME
+				if result == "danger" then
+					flashStatus("Skip: unsafe")
+					task.wait(0.5)
+				elseif canVanish then
+					-- biasanya hilang tapi sekarang gak: kemungkinan tas penuh
+					streak += 1
+					if streak >= FAIL_SELL and dropPos then
+						sell()
+					end
+				end
+			end
+			RunService.Heartbeat:Wait()
+			return
+		end
+
+		setStatus(reason and ("Unsafe: " .. reason) or "Waiting items")
+		idleSince = idleSince or os.clock()
+		if os.clock() - idleSince >= IDLE_DROP then
+			if holding and dropPos then
+				sell()
+			end
+			-- ulang dari awal otomatis, sama seperti STOP lalu START
+			idleSince = nil
+			table.clear(skipped)
+		end
+		if os.clock() - lastScan >= RESCAN_TIME then
+			lastScan = os.clock()
+			scan()
+		end
+		task.wait(0.5)
+	end
+
+	scan()
+	while alive(token) do
+		-- kalau ada error, loop tetap jalan (detailnya di console F9)
+		local ok, err = pcall(step)
+		if not ok then
+			warn("[AutoCollect] " .. tostring(err))
+			setStatus("Error: see F9")
+			scanning = false
+			task.wait(1)
+		end
+	end
+end
+
+local function setRunning(on)
+	running = on
+	collectToken += 1
+	paintMain()
+	local _, _, hrp = getChar()
+	if on then
+		startPos = hrp and hrp.Position
+		table.clear(skipped)
+		setStatus("Working")
+		task.spawn(collectLoop, collectToken)
+	else
+		setStatus("Idle")
+	end
+end
+
+-- ===================== TOMBOL & INPUT =====================
+local function toggleRun()
+	if not running and next(marks) == nil then
+		flashStatus("Error: no item")
+		return
+	end
+	if not running and marking then
+		setMarking(nil)
+	end
+	setRunning(not running)
+end
+
+mainBtn.MouseButton1Click:Connect(toggleRun)
+
+track(UserInputService.InputBegan:Connect(function(input)
+	if input.KeyCode == HOTKEY and not UserInputService:GetFocusedTextBox() then
+		toggleRun()
+	end
+end))
+
+itemBox.MouseButton1Click:Connect(function()
+	setMarking(marking ~= "item" and "item" or nil)
+end)
+
+dropBtn.MouseButton1Click:Connect(function()
+	setMarking(marking ~= "drop" and "drop" or nil)
+end)
+
+tpBtn.MouseButton1Click:Connect(function()
+	if not teleportToDrop() then
+		flashStatus("Error: no drop")
+	end
+end)
+
+prevBtn.MouseButton1Click:Connect(function()
+	if pickIndex > 1 then
+		pickIndex -= 1
+		showPick()
+	end
+end)
+
+nextBtn.MouseButton1Click:Connect(function()
+	if pickIndex < #picks then
+		pickIndex += 1
+		showPick()
+	end
+end)
+
+confirmBox.MouseButton1Click:Connect(function()
+	local p = picks[pickIndex]
+	if not p then
+		return
+	end
+	local added = addMark(p.mark)
+	setMarking(nil)
+	flashStatus(added and "Done" or "Already added")
+	saveConfig()
+end)
+
+local tapInput, tapStart = nil, nil
+
+local function isPointer(input)
+	return input.UserInputType == Enum.UserInputType.MouseButton1
+		or input.UserInputType == Enum.UserInputType.Touch
+end
+
+track(UserInputService.InputBegan:Connect(function(input, processed)
+	if marking and not processed and isPointer(input) then
+		tapInput, tapStart = input, input.Position
+	end
+end))
+
+track(UserInputService.InputEnded:Connect(function(input)
+	if not tapStart or not isPointer(input) then
+		return
+	end
+	if input.UserInputType == Enum.UserInputType.Touch and input ~= tapInput then
+		return
+	end
+	local start = tapStart
+	tapInput, tapStart = nil, nil
+	if not marking or (input.Position - start).Magnitude > TAP_SLOP then
+		return
+	end
+
+	if marking == "item" then
+		picks = findPicks(input.Position)
+		pickIndex = 1
+		showPick()
+		setStatus(#picks > 0 and "Pick, then add" or "Error: no part")
+	else
+		local _, _, result = worldRay(input.Position)
+		if not result or isPlayerPart(result.Instance) then
+			return
+		end
+		local target = result.Instance
+		setDrop(result.Position, target:IsA("Terrain") and "Terrain" or target.Name)
+		setMarking(nil)
+		saveConfig()
+	end
+end))
+
+-- jumlah item yang kedeteksi per tanda: "Coin [12]"
+task.spawn(function()
+	while gui.Parent do
+		local counts = {}
+		for part, m in pairs(candidates) do
+			if part:IsDescendantOf(workspace) and not isGone(part, m) then
+				counts[m] = (counts[m] or 0) + 1
+			end
+		end
+		for _, m in pairs(marks) do
+			m.row.label.Text = m.label .. " [" .. (counts[m] or 0) .. "]"
+		end
+		task.wait(1)
+	end
+end)
+
+-- ===================== SIMPAN =====================
 local CONFIG_DIR = "KaylCollect"
 local canSave = typeof(writefile) == "function"
 	and typeof(readfile) == "function"
@@ -347,21 +1401,95 @@ do
 		.. tostring(game.PlaceId) .. ".json"
 end
 
-local saveConfig = function() end
+saveConfig = function()
+	if not canSave then
+		return
+	end
+	local items = {}
+	for _, m in pairs(marks) do
+		local copy = table.clone(m)
+		copy.row = nil
+		table.insert(items, copy)
+	end
+	local p = root.Position
+	local data = {
+		version = 2,
+		items = items,
+		drop = dropPos and { dropPos.X, dropPos.Y, dropPos.Z } or nil,
+		dropName = dropName,
+		panel = { p.X.Scale, p.X.Offset, p.Y.Scale, p.Y.Offset },
+	}
+	local ok, json = pcall(HttpService.JSONEncode, HttpService, data)
+	if ok then
+		pcall(writefile, CONFIG_FILE, json)
+	end
+end
 
+local function loadConfig()
+	if not canSave then
+		return
+	end
+	local okF, exists = pcall(isfile, CONFIG_FILE)
+	if not (okF and exists) then
+		return
+	end
+	local okR, raw = pcall(readfile, CONFIG_FILE)
+	if not okR or type(raw) ~= "string" or raw == "" then
+		return
+	end
+	local okD, data = pcall(HttpService.JSONDecode, HttpService, raw)
+	if not okD or type(data) ~= "table" then
+		return
+	end
+
+	if type(data.items) == "table" then
+		if data.version == 2 then
+			for _, m in ipairs(data.items) do
+				if type(m) == "table" and type(m.key) == "string" and type(m.base) == "string" then
+					addMark(m)
+				end
+			end
+		else -- format lama: { [nama] = visible }
+			for name, visible in pairs(data.items) do
+				if type(name) == "string" then
+					addMark({
+						key = name, name = name, label = name, base = (baseOf(name)),
+						exact = true, visible = visible ~= false,
+					})
+				end
+			end
+		end
+	end
+	if type(data.drop) == "table" and #data.drop == 3 then
+		setDrop(Vector3.new(data.drop[1], data.drop[2], data.drop[3]), tostring(data.dropName or "Drop"))
+	end
+	-- posisi panel versi lama pakai anchor kiri, jadi gak dipakai
+	local panel = data.panel
+	if data.version == 2 and type(panel) == "table" and #panel == 4 then
+		root.Position = UDim2.new(panel[1], panel[2], panel[3], panel[4])
+	end
+end
+
+loadConfig()
+paintMain()
+paintFields()
+setStatus(canSave and "Idle" or "Error: no save")
+
+-- ===================== DRAG, MINIMIZE, CLOSE =====================
 do
 	local dragging, dragStart, startPos
 
 	header.InputBegan:Connect(function(input)
-		if input.UserInputType == Enum.UserInputType.MouseButton1
-			or input.UserInputType == Enum.UserInputType.Touch then
+		if isPointer(input) then
 			dragging = true
 			dragStart = input.Position
-			startPos = frame.Position
-			input.Changed:Connect(function()
-				if input.UserInputState == Enum.UserInputState.End and dragging then
+			startPos = root.Position
+			local conn
+			conn = input.Changed:Connect(function()
+				if input.UserInputState == Enum.UserInputState.End then
+					conn:Disconnect()
 					dragging = false
-					if frame.Position ~= startPos then
+					if root.Position ~= startPos then
 						saveConfig()
 					end
 				end
@@ -373,7 +1501,7 @@ do
 		if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement
 			or input.UserInputType == Enum.UserInputType.Touch) then
 			local delta = input.Position - dragStart
-			frame.Position = UDim2.new(
+			root.Position = UDim2.new(
 				startPos.X.Scale, startPos.X.Offset + delta.X,
 				startPos.Y.Scale, startPos.Y.Offset + delta.Y
 			)
@@ -381,671 +1509,84 @@ do
 	end))
 end
 
-local marked = {}
-local candidates = {}
-local skipped = setmetatable({}, { __mode = "k" })
-local marking = nil
-local collectToken = 0
-local carried = 0
-local dropPos = nil
-local dropName = nil
-local dropFrame = nil
-
-local statusText = "Idle"
-
-local gameCountStr = nil
-
-local function refreshCounter()
-	local text = gameCountStr and ("Pakete " .. gameCountStr) or ("Sentuh " .. carried)
-	counterLabel.Text = text
-	miniStatus.Text = statusText .. " | " .. text
-end
-
-local function setStatus(text)
-	statusText = text
-	statusLabel.Text = text
-	refreshCounter()
-end
-
-local function isPlayerPart(part)
-	local model = part:FindFirstAncestorOfClass("Model")
-	while model do
-		if Players:GetPlayerFromCharacter(model) then
-			return true
-		end
-		model = model:FindFirstAncestorOfClass("Model")
-	end
-	return false
-end
-
-local function matches(inst)
-	return inst:IsA("BasePart")
-		and marked[inst.Name] ~= nil
-		and not isPlayerPart(inst)
-		and inst:FindFirstAncestorOfClass("Tool") == nil
-end
-
-local function scan()
-	local count = 0
-	for _, inst in ipairs(workspace:GetDescendants()) do
-		if matches(inst) then
-			candidates[inst] = true
-		end
-		count += 1
-		if count % 3000 == 0 then
-			task.wait()
-		end
-	end
-end
-
-track(workspace.DescendantAdded:Connect(function(inst)
-	if next(marked) and matches(inst) then
-		candidates[inst] = true
-	end
-end))
-
-local function isGone(part)
-	if not part:IsDescendantOf(workspace) then
-		return true
-	end
-	local info = marked[part.Name]
-	return info ~= nil and info.visible and part.Transparency >= 1
-end
-
-local cooldowns = {}
-local COOLDOWN_RADIUS = 4
-
-local function onCooldown(part, now)
-	local pos = part.Position
-	for i = #cooldowns, 1, -1 do
-		local c = cooldowns[i]
-		if c.untilT <= now then
-			table.remove(cooldowns, i)
-		elseif (c.pos - pos).Magnitude <= COOLDOWN_RADIUS then
-			return true
-		end
-	end
-	return false
-end
-
-local function nearestItem(root)
-	local now = os.clock()
-	local best, bestDist = nil, math.huge
-	for part in pairs(candidates) do
-		if not part:IsDescendantOf(workspace) or marked[part.Name] == nil then
-			candidates[part] = nil
-		elseif not isGone(part) and (skipped[part] == nil or skipped[part] < now) and not onCooldown(part, now) then
-			local d = (part.Position - root.Position).Magnitude
-			if d < bestDist then
-				best, bestDist = part, d
-			end
-		end
-	end
-	return best
-end
-
-local function charParts(chr)
-	local parts = {}
-	for _, p in ipairs(chr:GetChildren()) do
-		if p:IsA("BasePart") then
-			table.insert(parts, p)
-		end
-	end
-	return parts
-end
-
-local function touch(part, root)
-	local chr = root.Parent
-	if typeof(firetouchinterest) == "function" and chr then
-		local parts = charParts(chr)
-		for _, p in ipairs(parts) do
-			pcall(firetouchinterest, p, part, 0)
-		end
-		RunService.Heartbeat:Wait()
-		for _, p in ipairs(parts) do
-			pcall(firetouchinterest, p, part, 1)
-		end
-	end
-	local click = part:FindFirstChildWhichIsA("ClickDetector", true)
-	if click and typeof(fireclickdetector) == "function" then
-		pcall(fireclickdetector, click)
-	end
-	local prompt = part:FindFirstChildWhichIsA("ProximityPrompt", true)
-		or (part.Parent and part.Parent:FindFirstChildWhichIsA("ProximityPrompt", true))
-	if prompt and typeof(fireproximityprompt) == "function" then
-		pcall(fireproximityprompt, prompt)
-	end
-end
-
-local function teleport(root, pos)
-	root.CFrame = CFrame.new(pos)
-	root.AssemblyLinearVelocity = Vector3.zero
-	root.AssemblyAngularVelocity = Vector3.zero
-end
-
-local countLabel = nil
-local lastFind = 0
-
-local function cleanText(t)
-	return (t:gsub("<[^>]+>", ""))
-end
-
-local function parseCount(t)
-	for a, b in cleanText(t):gmatch("(%d+)%s*/%s*(%d+)") do
-		if not COUNT_MAX or tonumber(b) == COUNT_MAX then
-			return tonumber(a), tonumber(b)
-		end
-	end
-	return nil
-end
-
-local function nearPakete(inst)
-	if cleanText(inst.Text):lower():find("pakete", 1, true) then
-		return true
-	end
-	local parent = inst.Parent
-	if parent then
-		for _, o in ipairs(parent:GetDescendants()) do
-			if (o:IsA("TextLabel") or o:IsA("TextButton")) and cleanText(o.Text):lower():find("pakete", 1, true) then
-				return true
-			end
-		end
-	end
-	return false
-end
-
-local function findCountLabel()
-	local fallback = nil
-	for _, root in ipairs({ playerGui, player.Character }) do
-		if root then
-			for _, inst in ipairs(root:GetDescendants()) do
-				if (inst:IsA("TextLabel") or inst:IsA("TextButton"))
-					and not inst:IsDescendantOf(gui)
-					and parseCount(inst.Text) then
-					if nearPakete(inst) then
-						return inst
-					end
-					fallback = fallback or inst
-				end
-			end
-		end
-	end
-	return fallback
-end
-
-local function getCount()
-	if not countLabel or not countLabel.Parent then
-		countLabel = nil
-		if os.clock() - lastFind > 1 then
-			lastFind = os.clock()
-			countLabel = findCountLabel()
-		end
-	end
-	if countLabel then
-		local n, m = parseCount(countLabel.Text)
-		if n then
-			gameCountStr = n .. "/" .. m
-			refreshCounter()
-			return n, m
-		end
-	end
-	return nil
-end
-
-local function collectItem(part)
-	local _, hum, root = getChar()
-	if not root or not hum then
-		return false
-	end
-
-	local before = getCount()
-
-	local half = math.max(part.Size.X, part.Size.Z) / 2
-	local dir = Vector3.new(1, 0, 0)
-	local away = Vector3.new(root.Position.X - part.Position.X, 0, root.Position.Z - part.Position.Z)
-	if away.Magnitude > 0.1 then
-		dir = away.Unit
-	end
-	local startPos = part.Position + dir * (half + OUTSIDE_GAP) + Vector3.new(0, 3, 0)
-
-	teleport(root, startPos)
-	task.wait(0.15)
-
-	local started = os.clock()
-	local lastMove = 0
-	while os.clock() - started < WALK_TIMEOUT do
-		if not state.collect then
-			return false
-		end
-		if isGone(part) then
-			return true
-		end
-		local n = getCount()
-		if before and n and n > before then
-			return true
-		end
-
-		local _, h, r = getChar()
-		if not r or not h then
-			break
-		end
-		if os.clock() - lastMove > 0.5 then
-			lastMove = os.clock()
-			h:MoveTo(part.Position)
-		end
-		task.wait(0.05)
-	end
-	return false
-end
-
-local function teleportToDrop()
-	if not dropPos then
-		return false
-	end
-	local _, _, root = getChar()
-	if not root then
-		return false
-	end
-	teleport(root, dropPos + Vector3.new(0, 3, 0))
-	return true
-end
-
-local function collectLoop(token)
-	scan()
-	local lastDropTP = 0
-
-	while state.collect and collectToken == token do
-		local _, hum, root = getChar()
-		if not root or not hum or hum.Health <= 0 then
-			setStatus("Nunggu karakter")
-			task.wait(0.5)
-			continue
-		end
-
-		local n, max = getCount()
-		-- penuh: pakai counter game, kalau gak ketemu pakai hitungan script (settings.limit)
-		local full = (n and max and n >= max) or (n == nil and carried >= settings.limit)
-
-		if full then
-			if dropPos then
-				if os.clock() - lastDropTP >= DROP_RETRY then
-					lastDropTP = os.clock()
-					setStatus("Penuh - setor ke drop")
-					teleportToDrop()
-					carried = 0
-					refreshCounter()
-					task.wait(DROP_WAIT)
-				else
-					setStatus("Nunggu setor")
-					task.wait(0.3)
-				end
-			else
-				setStatus("Penuh - tandai DROP")
-				task.wait(0.5)
-			end
-			continue
-		end
-
-		local part = nearestItem(root)
-		if part then
-			setStatus("Ambil " .. part.Name)
-			local pos = part.Position
-			if collectItem(part) then
-				carried += 1
-			end
-			refreshCounter()
-			skipped[part] = os.clock() + SKIP_TIME
-			table.insert(cooldowns, { pos = pos, untilT = os.clock() + SKIP_TIME })
-			RunService.Heartbeat:Wait()
-		else
-			setStatus("Nunggu item muncul")
-			task.wait(0.5)
-		end
-	end
-end
-
-local function stopCollect()
-	state.collect = false
-	collectToken += 1
-	setToggle(collectBtn, false)
-	setStatus("Idle")
-end
-
-local function flashText(btn, text, normal)
-	btn.Text = text
-	task.delay(1.2, function()
-		btn.Text = normal
-	end)
-end
-
-collectBtn.MouseButton1Click:Connect(function()
-	if state.collect then
-		stopCollect()
-		return
-	end
-
-	if next(marked) == nil then
-		flashText(collectBtn, "MARK ITEM", "AUTO")
-		return
-	end
-	state.collect = true
-	collectToken += 1
-	carried = 0
-	table.clear(cooldowns)
-	setToggle(collectBtn, true)
-	setStatus("Mulai")
-	task.spawn(collectLoop, collectToken)
-end)
-
-tpBtn.MouseButton1Click:Connect(function()
-	if not teleportToDrop() then
-		flashText(tpBtn, "MARK DROP", "TP DROP")
-	end
-end)
-
-local listEntries = {}
-
--- "hitbox_9" -> "hitbox_000000000009" supaya angka diurutkan sebagai angka
-local function naturalKey(s)
-	return (s:lower():gsub("%d+", function(d)
-		return string.rep("0", math.max(0, 12 - #d)) .. d
-	end))
-end
-
-local function sortList()
-	-- buang entry yang frame-nya sudah dihapus
-	for i = #listEntries, 1, -1 do
-		if not listEntries[i].frame.Parent then
-			table.remove(listEntries, i)
-		end
-	end
-
-	table.sort(listEntries, function(a, b)
-		return a.key < b.key
-	end)
-
-	for i, entry in ipairs(listEntries) do
-		entry.frame.LayoutOrder = i
-	end
-end
-
-local function addListItem(text, onDelete)
-	local item = create("Frame", {
-		BackgroundColor3 = COLOR.panel,
-		BorderSizePixel = 0,
-		Size = UDim2.new(1, -6, 0, 26),
-	}, list)
-	round(item, 6)
-
-	create("TextLabel", {
-		BackgroundTransparency = 1,
-		Font = Enum.Font.GothamMedium,
-		Text = text,
-		TextColor3 = COLOR.text,
-		TextSize = 11,
-		TextTruncate = Enum.TextTruncate.AtEnd,
-		TextXAlignment = Enum.TextXAlignment.Left,
-		Position = UDim2.new(0, 8, 0, 0),
-		Size = UDim2.new(1, -56, 1, 0),
-	}, item)
-
-	local delBtn = makeButton(item, "×", UDim2.new(1, -46, 0, 3), UDim2.new(0, 40, 0, 20))
-	delBtn.TextSize = 14
-	delBtn.MouseButton1Click:Connect(function()
-		onDelete()
-		item:Destroy()
-		sortList()
-		saveConfig()
-	end)
-
-	table.insert(listEntries, { frame = item, key = naturalKey(text) })
-	sortList()
-
-	return item
-end
-
-local function setMarking(mode)
-	marking = mode
-
-	setToggle(itemBtn, mode == "item")
-	itemBtn.Text = mode == "item" and "TAP" or "+ITEM"
-
-	setToggle(dropBtn, mode == "drop")
-	dropBtn.Text = mode == "drop" and "TAP" or "+DROP"
-end
-
-itemBtn.MouseButton1Click:Connect(function()
-	setMarking(marking == "item" and nil or "item")
-end)
-
-dropBtn.MouseButton1Click:Connect(function()
-	setMarking(marking == "drop" and nil or "drop")
-end)
-
-local function addMark(name, visible)
-	if marked[name] then return end
-
-	marked[name] = { visible = visible }
-
-	addListItem("Item: " .. name, function()
-		marked[name] = nil
-		for part in pairs(candidates) do
-			if part.Name == name then
-				candidates[part] = nil
-			end
-		end
-	end)
-
-	if state.collect then
-		task.spawn(scan)
-	end
-end
-
-local function setDrop(pos, name)
-	if dropFrame then
-		dropFrame:Destroy()
-	end
-
-	dropPos = pos
-	dropName = name
-
-	dropFrame = addListItem(string.format("Drop: %s (%d, %d, %d)", name, pos.X, pos.Y, pos.Z), function()
-		dropPos = nil
-		dropName = nil
-		dropFrame = nil
-	end)
-end
-
-track(UserInputService.InputBegan:Connect(function(input, processed)
-	if not marking then return end
-	if input.UserInputType ~= Enum.UserInputType.MouseButton1
-		and input.UserInputType ~= Enum.UserInputType.Touch then
-		return
-	end
-	if processed then return end
-
-	local cam = workspace.CurrentCamera
-	local inset = GuiService:GetGuiInset()
-	local ray = cam:ViewportPointToRay(input.Position.X + inset.X, input.Position.Y + inset.Y)
-
-	local params = RaycastParams.new()
-	params.FilterType = Enum.RaycastFilterType.Exclude
-	params.FilterDescendantsInstances = { player.Character }
-
-	local result = workspace:Raycast(ray.Origin, ray.Direction * 1000, params)
-	if not result then
-		return
-	end
-	local target = result.Instance
-
-	if marking == "item" then
-		if target and target:IsA("BasePart") and not target:IsA("Terrain") and not isPlayerPart(target) then
-			addMark(target.Name, target.Transparency < 1)
-			setMarking(nil)
-			saveConfig()
-		end
-	elseif marking == "drop" then
-		if target and isPlayerPart(target) then
-			return
-		end
-		local name = (target and not target:IsA("Terrain")) and target.Name or "Tanah"
-		setDrop(result.Position, name)
+minBtn.MouseButton1Click:Connect(function()
+	body.Visible = not body.Visible
+	if not body.Visible and marking then
 		setMarking(nil)
-		saveConfig()
 	end
-end))
-
-saveConfig = function()
-	if not canSave then
-		return
-	end
-	local items = {}
-	for name, info in pairs(marked) do
-		items[name] = info.visible
-	end
-	local p = frame.Position
-	local data = {
-		version = 1,
-		items = items,
-		drop = dropPos and { dropPos.X, dropPos.Y, dropPos.Z } or nil,
-		dropName = dropName,
-		limit = settings.limit,
-		panel = { p.X.Scale, p.X.Offset, p.Y.Scale, p.Y.Offset },
-	}
-	local ok, json = pcall(HttpService.JSONEncode, HttpService, data)
-	if ok then
-		pcall(writefile, CONFIG_FILE, json)
-	end
-end
-
-local function loadConfig()
-	if not canSave then
-		return false
-	end
-	local okF, exists = pcall(isfile, CONFIG_FILE)
-	if not (okF and exists) then
-		return false
-	end
-	local okR, raw = pcall(readfile, CONFIG_FILE)
-	if not okR or type(raw) ~= "string" or raw == "" then
-		return false
-	end
-	local okD, data = pcall(HttpService.JSONDecode, HttpService, raw)
-	if not okD or type(data) ~= "table" then
-		return false
-	end
-
-	if type(data.items) == "table" then
-		for name, visible in pairs(data.items) do
-			if type(name) == "string" then
-				addMark(name, visible ~= false)
-			end
-		end
-	end
-	if type(data.drop) == "table" and #data.drop == 3 then
-		setDrop(Vector3.new(data.drop[1], data.drop[2], data.drop[3]), tostring(data.dropName or "Drop"))
-	end
-	local panel = data.panel
-	if type(panel) == "table" and #panel == 4 then
-		frame.Position = UDim2.new(panel[1], panel[2], panel[3], panel[4])
-	end
-	return true
-end
-
-if not canSave then
-	setStatus("Executor gak support simpan")
-elseif loadConfig() then
-	setStatus("Config dimuat")
-else
-	refreshCounter()
-end
-
-local minimized = false
-local showingInfo = false
-
-local function refreshView()
-	body.Visible = not minimized and not showingInfo
-	infoView.Visible = not minimized and showingInfo
-	footer.Visible = not minimized and showingInfo
-	footerLine.Visible = not minimized and showingInfo
-	divider.Visible = not minimized
-	miniStatus.Visible = minimized
-	frame.Size = minimized and MINI_SIZE or FULL_SIZE
-
-	infoBtn.Visible = not minimized
-	infoBtn:SetAttribute("On", showingInfo)
-	infoBtn.TextColor3 = showingInfo and COLOR.text or COLOR.dim
-	miniBtn.Text = minimized and "+" or "–"
-end
-
-infoBtn.MouseButton1Click:Connect(function()
-	showingInfo = not showingInfo
-	minimized = false
-	refreshView()
-end)
-
-miniBtn.MouseButton1Click:Connect(function()
-	minimized = not minimized
-	refreshView()
 end)
 
 closeBtn.MouseButton1Click:Connect(function()
-	stopCollect()
-	setMarking(nil)
+	setRunning(false)
+	marking = nil
 	for _, conn in ipairs(connections) do
 		conn:Disconnect()
 	end
 	gui:Destroy()
 end)
 
+-- ===================== INTRO =====================
 pcall(function()
 	StarterGui:SetCore("SendNotification", {
-		Title = "SCF-YL",
-		Text = "by Kayl",
-		Duration = 5,
+		Title = META.title,
+		Text = "by " .. META.author,
+		Duration = 4,
 	})
 end)
 
 task.spawn(function()
-	local introGui = create("ScreenGui", {
-		Name = "AutoCollectIntro_SCFYL",
-		IgnoreGuiInset = true,
-		ResetOnSpawn = false,
-		ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
-	}, playerGui)
+	local introGui = newScreenGui("AutoCollectIntro_SCFYL", { IgnoreGuiInset = true })
 
-	local intro = create("TextLabel", {
-		AnchorPoint = Vector2.new(0.5, 0.5),
+	local holder = mk("Frame", {
+		AnchorPoint = Vector2.new(0.5, 0.4),
+		Position = UDim2.new(0.5, 0, 0.4, 0),
+		Size = UDim2.new(0, 500, 0, 70),
 		BackgroundTransparency = 1,
-		Font = Enum.Font.GothamBold,
-		Text = "Auto Collect by Kayl",
-		TextColor3 = COLOR.onBg,
-		TextSize = 36,
-		TextTransparency = 1,
-		TextStrokeColor3 = Color3.new(0, 0, 0),
-		TextStrokeTransparency = 1,
-		Position = UDim2.new(0.5, 0, 0.45, 0),
-		Size = UDim2.new(0, 500, 0, 60),
 	}, introGui)
 
-	local tweenIn = TweenService:Create(
-		intro,
-		TweenInfo.new(0.7, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
-		{ TextTransparency = 0, TextStrokeTransparency = 0.5, Position = UDim2.new(0.5, 0, 0.5, 0) }
-	)
-	tweenIn:Play()
-	tweenIn.Completed:Wait()
+	local function introText(text, size, y)
+		local lbl = mk("TextLabel", {
+			BackgroundTransparency = 1,
+			Font = Enum.Font.GothamBold,
+			Text = text,
+			TextColor3 = PAL.text,
+			TextSize = size,
+			Position = UDim2.new(0, 0, 0, y),
+			Size = UDim2.new(1, 0, 0, size + 6),
+		}, holder)
+		local s = mk("UIStroke", {
+			Color = PAL.introOutline,
+			Thickness = 2,
+			ApplyStrokeMode = Enum.ApplyStrokeMode.Contextual,
+		}, lbl)
+		return lbl, s
+	end
 
-	task.wait(1.4)
+	local titleLbl, titleStroke = introText(META.title, 28, 0)
+	local subLbl, subStroke = introText(META.version, 20, 40)
+	titleLbl.MaxVisibleGraphemes = 0
+	subLbl.TextTransparency = 1
+	subStroke.Transparency = 1
 
-	local tweenOut = TweenService:Create(
-		intro,
-		TweenInfo.new(0.6, Enum.EasingStyle.Quad, Enum.EasingDirection.In),
-		{ TextTransparency = 1, TextStrokeTransparency = 1 }
-	)
-	tweenOut:Play()
-	tweenOut.Completed:Wait()
+	for i = 1, #META.title do
+		titleLbl.MaxVisibleGraphemes = i
+		task.wait(0.07)
+	end
 
+	tw(subLbl, 0.4, { TextTransparency = 0, Position = UDim2.new(0, 0, 0, 36) })
+	tw(subStroke, 0.4, { Transparency = 0 }).Completed:Wait()
+	task.wait(1.1)
+
+	tw(titleLbl, 0.3, { TextTransparency = 1 })
+	tw(titleStroke, 0.3, { Transparency = 1 })
+	tw(subLbl, 0.3, { TextTransparency = 1 })
+	tw(subStroke, 0.3, { Transparency = 1 }).Completed:Wait()
 	introGui:Destroy()
-	frame.Visible = true
+
+	if gui.Parent then
+		local target = root.Position
+		root.Position = target + UDim2.new(0, 0, 0, 16)
+		root.Visible = true
+		tw(root, 0.4, { GroupTransparency = 0, Position = target }, Enum.EasingStyle.Back)
+	end
 end)
