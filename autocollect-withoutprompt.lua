@@ -7,7 +7,7 @@
 
  [+] script   : AUTO COLLECT SC (tanpa prompt)
  [+] coded by : Kayl
- [+] version  : 2.13.1 (perbaikan berhenti sendiri / koin kelewat)
+ [+] version  : 2.13.1
 ]==]
 
 local Players = game:GetService("Players")
