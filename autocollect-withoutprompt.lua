@@ -7,7 +7,7 @@
 
  [+] script   : AUTO COLLECT SC (tanpa prompt)
  [+] coded by : Kayl
- [+] version  : 2.13.1
+ [+] version  : 2.13.6
 ]==]
 
 local Players = game:GetService("Players")
@@ -22,7 +22,7 @@ local playerGui = player:WaitForChild("PlayerGui")
 
 local META = {
 	title = "AUTO COLLECT",
-	version = "v2.13.1",
+	version = "v2.13.6",
 	author = "Kayl",
 	guiName = "AutoCollectGui_SCFYL",
 }
@@ -55,9 +55,12 @@ local IDLE_DROP = 2         -- gak ada item selama ini: setor, lalu ulang dari a
 local FAIL_SELL = 3         -- gagal ambil beruntun sebanyak ini dianggap tas penuh: setor
 local SAFE_DEPTH = 15       -- item di-skip kalau gak ada lantai sejauh ini di bawahnya (stud)
 local HAZARD_GAP = 3        -- jarak aman dari part kill/lava (stud)
+local AVOID_RADIUS = 6      -- jarak minimal item dari "counter" (diukur dari permukaan part, stud)
 local MAX_DOWN = 30         -- item lebih rendah dari ini (dari tempat START / Drop) dianggap void (stud)
 local MAX_UP = 60           -- item lebih tinggi dari ini juga di-skip (stud)
 local HOTKEY = Enum.KeyCode.F1 -- start / stop
+local CLICK_MIN, CLICK_MAX = 30, 90 -- anti AFK: jeda antar klik acak (detik)
+local JUMP_MIN, JUMP_MAX = 45, 120  -- anti AFK: jeda antar lompat acak (detik)
 local RESCAN_TIME = 3       -- scan ulang kalau item gak ketemu (detik)
 
 local TAP_SLOP = 12         -- geser lebih dari ini dianggap muter kamera, bukan tap (px)
@@ -449,6 +452,7 @@ local statusText = "Idle"
 local flashUntil = 0
 local saveConfig = function() end
 local hazards = {}  -- part kill / lava yang ketemu saat scan
+local avoids = {}   -- part counter yang ketemu saat scan
 local startPos = nil
 
 local function refreshStatus()
@@ -589,24 +593,30 @@ local function isPlayerPart(part)
 	return false
 end
 
-local function markFor(inst)
-	if not inst:IsA("BasePart") then
-		return nil
-	end
+-- cari tanda yang cocok dengan part, di kumpulan tanda mana pun
+local function matchIn(byBase, inst)
 	local base = baseOf(inst.Name)
-	local group = marksByBase[base]
+	local group = byBase[base]
 	if not group then
 		return nil
 	end
 	for _, m in ipairs(group) do
 		if matchMark(inst, base, m) then
-			if isPlayerPart(inst) or inst:FindFirstAncestorOfClass("Tool") then
-				return nil
-			end
 			return m
 		end
 	end
 	return nil
+end
+
+local function markFor(inst)
+	if not inst:IsA("BasePart") then
+		return nil
+	end
+	local m = matchIn(marksByBase, inst)
+	if m and (isPlayerPart(inst) or inst:FindFirstAncestorOfClass("Tool")) then
+		return nil
+	end
+	return m
 end
 
 -- ===================== KEAMANAN =====================
@@ -639,6 +649,87 @@ local function nearHazard(pos)
 				and math.abs(o.Z) <= s.Z / 2 + HAZARD_GAP then
 				return true
 			end
+		end
+	end
+	return false
+end
+
+-- part counter: koin di dekatnya dilewati
+-- 1) nama part / model / folder yang mengandung kata ini (silver_counter, golden_counter, dst)
+local AVOID_WORDS = { "counter" }
+
+-- 2) path pasti (nama dari bawah Workspace); part itu dan isinya dihindari
+local AVOID_PATHS = {
+	{ "store_render", "counter", "mesh" },
+	{ "store_render", "silver_counter", "main" },
+	{ "store_render", "golden_counter", "main" },
+	{ "store_render", "diamond_counter", "main" },
+	{ "store_render", "rainbow_counter", "mesh" },
+}
+
+local function hasAvoidWord(name)
+	name = name:lower()
+	for _, word in ipairs(AVOID_WORDS) do
+		if name:find(word, 1, true) then
+			return true
+		end
+	end
+	return false
+end
+
+local function isAvoid(inst)
+	local cur = inst
+	while cur and cur ~= workspace do
+		if hasAvoidWord(cur.Name) then
+			return true
+		end
+		cur = cur.Parent
+	end
+	return false
+end
+
+local function tagAvoidPaths()
+	for _, path in ipairs(AVOID_PATHS) do
+		local inst = workspace
+		for _, name in ipairs(path) do
+			inst = inst and inst:FindFirstChild(name)
+		end
+		if inst then
+			if inst:IsA("BasePart") then
+				avoids[inst] = true
+			end
+			for _, d in ipairs(inst:GetDescendants()) do
+				if d:IsA("BasePart") then
+					avoids[d] = true
+				end
+			end
+		end
+	end
+end
+
+local function tagAvoid(inst)
+	if isAvoid(inst) then
+		avoids[inst] = true
+	end
+end
+
+-- jarak titik ke permukaan kotak part (0 kalau di dalam)
+local function distToBox(part, pos)
+	local o = part.CFrame:PointToObjectSpace(pos)
+	local h = part.Size / 2
+	local dx = math.max(math.abs(o.X) - h.X, 0)
+	local dy = math.max(math.abs(o.Y) - h.Y, 0)
+	local dz = math.max(math.abs(o.Z) - h.Z, 0)
+	return math.sqrt(dx * dx + dy * dy + dz * dz)
+end
+
+local function nearAvoid(pos)
+	for part in pairs(avoids) do
+		if not part:IsDescendantOf(workspace) then
+			avoids[part] = nil
+		elseif (part.Position - pos).Magnitude <= part.Size.Magnitude / 2 + AVOID_RADIUS
+			and distToBox(part, pos) <= AVOID_RADIUS then
+			return true
 		end
 	end
 	return false
@@ -688,6 +779,9 @@ local function unsafeReason(part)
 	if isHazard(part) or nearHazard(part.Position) then
 		return "hazard"
 	end
+	if nearAvoid(part.Position) then
+		return "counter"
+	end
 	if not floorBelow(part) then
 		return "no floor"
 	end
@@ -698,17 +792,23 @@ end
 local scanning = false
 
 local function scan()
-	if scanning or next(marks) == nil then
+	if scanning then
 		return
 	end
 	scanning = true
+	tagAvoidPaths()
 	for i, inst in ipairs(workspace:GetDescendants()) do
 		local m = markFor(inst)
 		if m then
 			candidates[inst] = m
 		end
-		if inst:IsA("BasePart") and isHazard(inst) then
-			hazards[inst] = true
+		if inst:IsA("BasePart") then
+			if isHazard(inst) then
+				hazards[inst] = true
+			end
+			if not m then
+				tagAvoid(inst)
+			end
 		end
 		if i % 3000 == 0 then
 			task.wait()
@@ -719,6 +819,7 @@ end
 
 local function rescanAll()
 	table.clear(candidates)
+	table.clear(avoids)
 	task.spawn(function()
 		while scanning do task.wait() end
 		scan()
@@ -726,14 +827,19 @@ local function rescanAll()
 end
 
 track(workspace.DescendantAdded:Connect(function(inst)
-	if next(marks) then
+	do
 		task.defer(function()
-			if inst:IsA("BasePart") and isHazard(inst) then
-				hazards[inst] = true
-			end
 			local m = markFor(inst)
 			if m then
 				candidates[inst] = m
+			end
+			if inst:IsA("BasePart") then
+				if isHazard(inst) then
+					hazards[inst] = true
+				end
+				if not m then
+					tagAvoid(inst)
+				end
 			end
 		end)
 	end
@@ -1247,6 +1353,96 @@ local function collectLoop(token)
 	end
 end
 
+-- ===================== ANTI AFK =====================
+-- Roblox menghitung idle dari input mouse/keyboard, bukan gerak karakter.
+-- Jadi yang mencegah kick itu klik dari VirtualUser, lompat cuma variasi.
+local okVU, VirtualUser = pcall(game.GetService, game, "VirtualUser")
+local okCore, CoreGui = pcall(game.GetService, game, "CoreGui")
+
+local function overButton(x, y)
+	-- jangan di atas panel sendiri
+	local p, s = root.AbsolutePosition, root.AbsoluteSize
+	if x >= p.X - 10 and x <= p.X + s.X + 10 and y >= p.Y - 70 and y <= p.Y + s.Y + 70 then
+		return true
+	end
+	local sources = { playerGui }
+	if okCore then
+		table.insert(sources, CoreGui)
+	end
+	for _, source in ipairs(sources) do
+		local ok, list = pcall(function()
+			return source:GetGuiObjectsAtPosition(x, y)
+		end)
+		if ok then
+			for _, obj in ipairs(list) do
+				if obj:IsA("GuiButton") or obj:IsA("TextBox") then
+					return true
+				end
+			end
+		end
+	end
+	return false
+end
+
+-- titik acak di area tengah layar yang gak ada tombolnya
+local function freeSpot(size)
+	for _ = 1, 15 do
+		local x = math.random(math.floor(size.X * 0.3), math.floor(size.X * 0.7))
+		local y = math.random(math.floor(size.Y * 0.3), math.floor(size.Y * 0.65))
+		-- dicek dua kali karena tinggi topbar bisa bikin koordinat geser
+		if not overButton(x, y) and not overButton(x, y - 58) then
+			return Vector2.new(x, y)
+		end
+	end
+	return Vector2.new(0, 0)
+end
+
+-- klik KANAN: dihitung sebagai input, tapi gak mencet tombol atau pakai tool
+local function randomClick()
+	local cam = workspace.CurrentCamera
+	if not okVU or not cam then
+		return
+	end
+	local spot = freeSpot(cam.ViewportSize)
+	pcall(function()
+		VirtualUser:CaptureController()
+		VirtualUser:Button2Down(spot, cam.CFrame)
+		task.wait(0.1)
+		VirtualUser:Button2Up(spot, cam.CFrame)
+	end)
+end
+
+local function randomJump()
+	local chr = player.Character
+	local hum = chr and chr:FindFirstChildOfClass("Humanoid")
+	if hum and hum.Health > 0 and not hum.SeatPart and hum.FloorMaterial ~= Enum.Material.Air then
+		hum:ChangeState(Enum.HumanoidStateType.Jumping)
+	end
+end
+
+local function antiAfk(token)
+	local nextClick = os.clock() + math.random(CLICK_MIN, CLICK_MAX)
+	local nextJump = os.clock() + math.random(JUMP_MIN, JUMP_MAX)
+	while running and collectToken == token and gui.Parent do
+		if os.clock() >= nextClick then
+			nextClick = os.clock() + math.random(CLICK_MIN, CLICK_MAX)
+			randomClick()
+		end
+		if os.clock() >= nextJump then
+			nextJump = os.clock() + math.random(JUMP_MIN, JUMP_MAX)
+			randomJump()
+		end
+		task.wait(1)
+	end
+end
+
+-- cadangan: Roblox sendiri yang bilang kita idle
+track(player.Idled:Connect(function()
+	if running then
+		randomClick()
+	end
+end))
+
 local function setRunning(on)
 	running = on
 	collectToken += 1
@@ -1257,6 +1453,7 @@ local function setRunning(on)
 		table.clear(skipped)
 		setStatus("Working")
 		task.spawn(collectLoop, collectToken)
+		task.spawn(antiAfk, collectToken)
 	else
 		setStatus("Idle")
 	end
@@ -1285,6 +1482,7 @@ end))
 itemBox.MouseButton1Click:Connect(function()
 	setMarking(marking ~= "item" and "item" or nil)
 end)
+
 
 dropBtn.MouseButton1Click:Connect(function()
 	setMarking(marking ~= "drop" and "drop" or nil)
@@ -1471,6 +1669,7 @@ local function loadConfig()
 end
 
 loadConfig()
+rescanAll()
 paintMain()
 paintFields()
 setStatus(canSave and "Idle" or "Error: no save")
