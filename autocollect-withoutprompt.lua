@@ -7,7 +7,7 @@
 
  [+] script   : AUTO COLLECT SC (tanpa prompt)
  [+] coded by : Kayl
- [+] version  : 2.13.6
+ [+] version  : 2.13.7
 ]==]
 
 local Players = game:GetService("Players")
@@ -22,7 +22,7 @@ local playerGui = player:WaitForChild("PlayerGui")
 
 local META = {
 	title = "AUTO COLLECT",
-	version = "v2.13.6",
+	version = "v2.13.7",
 	author = "Kayl",
 	guiName = "AutoCollectGui_SCFYL",
 }
@@ -179,12 +179,13 @@ local header = mk("Frame", {
 	LayoutOrder = 1,
 }, root)
 
-mk("TextLabel", {
+local versionLbl = mk("TextLabel", {
 	BackgroundTransparency = 1,
 	Font = Enum.Font.GothamMedium,
 	Text = META.version,
 	TextColor3 = PAL.muted,
 	TextSize = 10,
+	TextTruncate = Enum.TextTruncate.AtEnd,
 	TextXAlignment = Enum.TextXAlignment.Left,
 	Size = UDim2.new(1, -34, 1, 0),
 }, header)
@@ -206,6 +207,21 @@ end
 
 local minBtn = headBtn("-", -34)
 local closeBtn = headBtn("x", -16)
+
+-- tombol START / STOP kecil di kiri tombol minimize, cuma muncul saat di-minimize
+local miniRun = mk("TextButton", {
+	AutoButtonColor = false,
+	BackgroundColor3 = PAL.white,
+	BorderSizePixel = 0,
+	Font = Enum.Font.GothamBold,
+	Text = "START",
+	TextColor3 = PAL.dark,
+	TextSize = 9,
+	Position = UDim2.new(1, -76, 0, 0),
+	Size = UDim2.new(0, 38, 0, 16),
+	Visible = false,
+}, header)
+corner(miniRun, 5)
 
 local body = mk("Frame", {
 	BackgroundTransparency = 1,
@@ -260,6 +276,7 @@ corner(mainBtn, 6)
 
 local running = false
 local mainHovered = false
+local miniHovered = false
 
 local function paintMain()
 	mainBtn.Text = running and "STOP [F1]" or "START [F1]"
@@ -270,11 +287,22 @@ local function paintMain()
 		mainBtn.BackgroundColor3 = mainHovered and PAL.whiteHover or PAL.white
 	end
 	statusDot.BackgroundColor3 = running and PAL.ok or PAL.muted
+
+	miniRun.Text = running and "STOP" or "START"
+	miniRun.TextColor3 = running and PAL.text or PAL.dark
+	if running then
+		miniRun.BackgroundColor3 = miniHovered and PAL.stopHover or PAL.stop
+	else
+		miniRun.BackgroundColor3 = miniHovered and PAL.whiteHover or PAL.white
+	end
 end
 
 hover(mainBtn,
 	function() mainHovered = true paintMain() end,
 	function() mainHovered = false paintMain() end)
+hover(miniRun,
+	function() miniHovered = true paintMain() end,
+	function() miniHovered = false paintMain() end)
 
 local function fieldTitle(holder, title)
 	local lbl = mk("TextLabel", {
@@ -1472,6 +1500,7 @@ local function toggleRun()
 end
 
 mainBtn.MouseButton1Click:Connect(toggleRun)
+miniRun.MouseButton1Click:Connect(toggleRun)
 
 track(UserInputService.InputBegan:Connect(function(input)
 	if input.KeyCode == HOTKEY and not UserInputService:GetFocusedTextBox() then
@@ -1710,6 +1739,9 @@ end
 
 minBtn.MouseButton1Click:Connect(function()
 	body.Visible = not body.Visible
+	miniRun.Visible = not body.Visible
+	-- versi dipendekkan supaya gak menabrak tombol START / STOP
+	versionLbl.Size = body.Visible and UDim2.new(1, -34, 1, 0) or UDim2.new(1, -80, 1, 0)
 	if not body.Visible and marking then
 		setMarking(nil)
 	end
