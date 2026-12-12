@@ -7,7 +7,7 @@
 
  [+] script   : AUTO COLLECT SC (tanpa prompt)
  [+] coded by : Kayl
- [+] version  : 2.13.7
+ [+] version  : 2.13.8
 ]==]
 
 local Players = game:GetService("Players")
@@ -22,7 +22,7 @@ local playerGui = player:WaitForChild("PlayerGui")
 
 local META = {
 	title = "AUTO COLLECT",
-	version = "v2.13.7",
+	version = "v2.13.8",
 	author = "Kayl",
 	guiName = "AutoCollectGui_SCFYL",
 }
@@ -45,31 +45,29 @@ local PAL = {
 	introOutline = Color3.fromRGB(0, 0, 0),
 }
 
--- ===================== PENGATURAN =====================
-local SETTLE_TIME = 0.1    -- jeda setelah teleport biar posisi kebaca server (detik)
-local PICK_TIMEOUT = 0.5    -- maksimal nunggu 1 item, habis itu langsung lanjut (detik)
-local DONE_TIME = 3         -- item yang sudah keambil gak dicek lagi selama ini (detik)
-local RETRY_TIME = 5        -- item yang gagal diambil dicoba lagi setelah ini (detik)
-local DROP_WAIT = 1.5       -- lama diam di drop (detik)
-local IDLE_DROP = 2         -- gak ada item selama ini: setor, lalu ulang dari awal (detik)
-local FAIL_SELL = 3         -- gagal ambil beruntun sebanyak ini dianggap tas penuh: setor
-local SAFE_DEPTH = 15       -- item di-skip kalau gak ada lantai sejauh ini di bawahnya (stud)
-local HAZARD_GAP = 3        -- jarak aman dari part kill/lava (stud)
-local AVOID_RADIUS = 6      -- jarak minimal item dari "counter" (diukur dari permukaan part, stud)
-local MAX_DOWN = 30         -- item lebih rendah dari ini (dari tempat START / Drop) dianggap void (stud)
-local MAX_UP = 60           -- item lebih tinggi dari ini juga di-skip (stud)
-local HOTKEY = Enum.KeyCode.F1 -- start / stop
-local CLICK_MIN, CLICK_MAX = 30, 90 -- anti AFK: jeda antar klik acak (detik)
-local JUMP_MIN, JUMP_MAX = 45, 120  -- anti AFK: jeda antar lompat acak (detik)
-local RESCAN_TIME = 3       -- scan ulang kalau item gak ketemu (detik)
+local SETTLE_TIME = 0.1
+local PICK_TIMEOUT = 0.5
+local DONE_TIME = 3
+local RETRY_TIME = 5
+local DROP_WAIT = 1.5
+local IDLE_DROP = 2
+local FAIL_SELL = 3
+local SAFE_DEPTH = 15
+local HAZARD_GAP = 3
+local AVOID_RADIUS = 6
+local MAX_DOWN = 30
+local MAX_UP = 60
+local HOTKEY = Enum.KeyCode.F1
+local CLICK_MIN, CLICK_MAX = 30, 90
+local JUMP_MIN, JUMP_MAX = 45, 120
+local RESCAN_TIME = 3
 
-local TAP_SLOP = 12         -- geser lebih dari ini dianggap muter kamera, bukan tap (px)
-local PICK_PAD = 0.6        -- toleransi ukuran part saat di-tap (stud)
-local PICK_SCREEN = 40      -- part kecil di sekitar titik tap ikut masuk pilihan (px)
-local BIG_SIZE = 20         -- part lebih besar dari ini (jalan, lantai) ditaruh paling belakang
+local TAP_SLOP = 12
+local PICK_PAD = 0.6
+local PICK_SCREEN = 40
+local BIG_SIZE = 20
 local MAX_PICKS = 10
 
--- ===================== HELPER UI =====================
 local function mk(class, props, parent)
 	local obj = Instance.new(class)
 	for k, v in pairs(props) do
@@ -115,7 +113,6 @@ local function hover(obj, onEnter, onLeave)
 	obj.MouseLeave:Connect(onLeave)
 end
 
--- ===================== PARENT GUI =====================
 local function guiParents()
 	local list = {}
 	if typeof(gethui) == "function" then
@@ -156,7 +153,6 @@ end
 
 local gui = newScreenGui(META.guiName)
 
--- ===================== WINDOW =====================
 local root = mk("CanvasGroup", {
 	AnchorPoint = Vector2.new(1, 0),
 	Position = UDim2.new(1, -16, 0, 16),
@@ -208,7 +204,6 @@ end
 local minBtn = headBtn("-", -34)
 local closeBtn = headBtn("x", -16)
 
--- tombol START / STOP kecil di kiri tombol minimize, cuma muncul saat di-minimize
 local miniRun = mk("TextButton", {
 	AutoButtonColor = false,
 	BackgroundColor3 = PAL.white,
@@ -378,7 +373,6 @@ local pickHolder, pickBox = field("Pick", 4, false)
 local confirmHolder, confirmBox, confirmVal = field("Add", 5, true)
 local _, dropField = field("Drop", 6, false)
 
--- dua pill bersebelahan di dalam field Drop
 local function halfPill(anchor, position)
 	local b = mk("TextButton", {
 		AutoButtonColor = false,
@@ -399,8 +393,8 @@ local function halfPill(anchor, position)
 	return b
 end
 
-local dropBtn = halfPill(Vector2.new(0, 0.5), UDim2.new(0, 6, 0.5, 3)) -- kiri: tandai drop
-local tpBtn = halfPill(Vector2.new(1, 0.5), UDim2.new(1, -6, 0.5, 3))  -- kanan: teleport ke drop
+local dropBtn = halfPill(Vector2.new(0, 0.5), UDim2.new(0, 6, 0.5, 3))
+local tpBtn = halfPill(Vector2.new(1, 0.5), UDim2.new(1, -6, 0.5, 3))
 pickHolder.Visible = false
 confirmHolder.Visible = false
 
@@ -437,7 +431,6 @@ local pickVal = mk("TextLabel", {
 	TextSize = 11,
 }, pickBox)
 
--- daftar yang ditandai (fieldset dengan tinggi otomatis)
 local listHolder = mk("Frame", {
 	BackgroundTransparency = 1,
 	Size = UDim2.new(1, 0, 0, 0),
@@ -457,16 +450,15 @@ stroke(listBox)
 pad(listBox, 11, 6, 6, 6)
 mk("UIListLayout", { Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder }, listBox)
 
--- ===================== STATE =====================
 local connections = {}
 local function track(conn)
 	table.insert(connections, conn)
 	return conn
 end
 
-local marks = {}       -- [key] = mark
-local marksByBase = {} -- [nama tanpa angka] = { mark, ... }
-local candidates = {}  -- [part] = mark
+local marks = {}
+local marksByBase = {}
+local candidates = {}
 local skipped = setmetatable({}, { __mode = "k" })
 
 local marking = nil
@@ -479,8 +471,8 @@ local dropRow = nil
 local statusText = "Idle"
 local flashUntil = 0
 local saveConfig = function() end
-local hazards = {}  -- part kill / lava yang ketemu saat scan
-local avoids = {}   -- part counter yang ketemu saat scan
+local hazards = {}
+local avoids = {}
 local startPos = nil
 
 local function refreshStatus()
@@ -524,15 +516,12 @@ local function paintFields()
 	tpBtn.TextColor3 = dropPos and PAL.text or PAL.muted
 end
 
--- ===================== ATURAN NAMA =====================
--- Nama pasaran: gak cukup dicocokkan lewat nama saja
 local GENERIC = {
 	part = true, meshpart = true, union = true, unionoperation = true,
 	handle = true, hitbox = true, main = true, primarypart = true,
 	touch = true, mesh = true, block = true,
 }
 
--- "hitbox_9" -> "hitbox", true
 local function baseOf(name)
 	local base = (name:gsub("[%s_%-%.]*%d+$", ""))
 	return base, base ~= name
@@ -594,7 +583,7 @@ local function sameSize(part, size)
 end
 
 local function matchMark(part, base, m)
-	if m.exact then -- tanda dari config versi lama
+	if m.exact then
 		return part.Name == m.name
 	end
 	if m.strict then
@@ -621,7 +610,6 @@ local function isPlayerPart(part)
 	return false
 end
 
--- cari tanda yang cocok dengan part, di kumpulan tanda mana pun
 local function matchIn(byBase, inst)
 	local base = baseOf(inst.Name)
 	local group = byBase[base]
@@ -647,7 +635,6 @@ local function markFor(inst)
 	return m
 end
 
--- ===================== KEAMANAN =====================
 local HAZARD_WORDS = { "kill", "lava", "death", "void", "damage", "acid", "spike" }
 
 local function isHazard(inst)
@@ -682,11 +669,8 @@ local function nearHazard(pos)
 	return false
 end
 
--- part counter: koin di dekatnya dilewati
--- 1) nama part / model / folder yang mengandung kata ini (silver_counter, golden_counter, dst)
 local AVOID_WORDS = { "counter" }
 
--- 2) path pasti (nama dari bawah Workspace); part itu dan isinya dihindari
 local AVOID_PATHS = {
 	{ "store_render", "counter", "mesh" },
 	{ "store_render", "silver_counter", "main" },
@@ -741,7 +725,6 @@ local function tagAvoid(inst)
 	end
 end
 
--- jarak titik ke permukaan kotak part (0 kalau di dalam)
 local function distToBox(part, pos)
 	local o = part.CFrame:PointToObjectSpace(pos)
 	local h = part.Size / 2
@@ -763,7 +746,6 @@ local function nearAvoid(pos)
 	return false
 end
 
--- tinggi lantai aman tepat di bawah item (nil = void / lava)
 local function floorBelow(part)
 	local ignore = { part }
 	if player.Character then
@@ -782,7 +764,6 @@ local function floorBelow(part)
 	return nil
 end
 
--- ketinggian masuk akal dibanding tempat START dan Drop
 local function sensibleHeight(y)
 	if y <= workspace.FallenPartsDestroyHeight + 20 then
 		return false
@@ -799,7 +780,6 @@ local function sensibleHeight(y)
 	return y >= low - MAX_DOWN and y <= high + MAX_UP
 end
 
--- nil = aman, selain itu alasan kenapa di-skip
 local function unsafeReason(part)
 	if not sensibleHeight(part.Position.Y) then
 		return "height"
@@ -816,7 +796,6 @@ local function unsafeReason(part)
 	return nil
 end
 
--- ===================== SCAN =====================
 local scanning = false
 
 local function scan()
@@ -880,9 +859,6 @@ local function isGone(part, m)
 	return m.visible and part.Transparency >= 0.99
 end
 
--- ===================== PILIH PART (tembus CanQuery) =====================
--- workspace:Raycast melewati part yang CanQuery = false (umum untuk koin),
--- makanya tap dulu selalu "nembus" ke jalan. Di sini ray dihitung sendiri.
 local function slab(o, d, h, tMin, tMax)
 	if math.abs(d) < 1e-8 then
 		if math.abs(o) > h then
@@ -929,7 +905,6 @@ local function findPicks(screenPos)
 	local cam, ray, result = worldRay(screenPos)
 	local tap = Vector2.new(screenPos.X, screenPos.Y)
 
-	-- benda padat yang kelihatan membatasi jarak, biar item di balik tembok gak kepilih
 	local limit = 1000
 	if result then
 		local hit = result.Instance
@@ -994,7 +969,6 @@ local function findPicks(screenPos)
 	return out
 end
 
--- kotak penanda part yang lagi dipilih (tetap muncul walau part-nya invisible)
 local selection = mk("SelectionBox", {
 	Color3 = PAL.ok,
 	LineThickness = 0.08,
@@ -1038,7 +1012,6 @@ local function setMarking(mode)
 	end
 end
 
--- ===================== DAFTAR =====================
 local rows = {}
 
 local function naturalKey(s)
@@ -1143,7 +1116,6 @@ local function setDrop(pos, name)
 	paintFields()
 end
 
--- ===================== COLLECT =====================
 local function getChar()
 	local chr = player.Character
 	local hum = chr and chr:FindFirstChildOfClass("Humanoid")
@@ -1219,7 +1191,6 @@ local function teleport(hrp, pos)
 	hrp.AssemblyAngularVelocity = Vector3.zero
 end
 
--- balik ke tempat yang pasti aman: drop, atau tempat START
 local function goSafe(hrp)
 	local pos = dropPos and (dropPos + Vector3.new(0, 3, 0)) or startPos
 	if hrp and pos then
@@ -1227,7 +1198,6 @@ local function goSafe(hrp)
 	end
 end
 
--- hasil: true = keambil, false = belum, "danger" = berbahaya
 local function collectItem(part, m, token)
 	local _, hum, hrp = getChar()
 	if not hrp or not hum then
@@ -1248,7 +1218,6 @@ local function collectItem(part, m, token)
 	local goal = origin + Vector3.new(0, 1.5, 0)
 	local floorY = floorBelow(part) or (origin.Y - 10)
 
-	-- jaring pengaman: kalau ternyata jatuh, langsung ditarik balik
 	local function falling()
 		local _, _, r = getChar()
 		if r and r.Position.Y < floorY - 3 then
@@ -1259,7 +1228,7 @@ local function collectItem(part, m, token)
 	end
 
 	teleport(hrp, goal)
-	hum:MoveTo(origin) -- sedikit gerak supaya Touched kepicu
+	hum:MoveTo(origin)
 	task.wait(SETTLE_TIME)
 
 	local started = os.clock()
@@ -1303,16 +1272,16 @@ end
 local function collectLoop(token)
 	local lastScan = 0
 	local idleSince = nil
-	local holding = false    -- ada item yang dicoba sejak setor terakhir
-	local streak = 0         -- gagal ambil beruntun
-	local canVanish = false  -- sudah pernah ada item yang hilang setelah diambil
+	local holding = false
+	local streak = 0
+	local canVanish = false
 
 	local function sell()
 		setStatus("Selling")
 		if teleportToDrop() then
 			holding, streak = false, 0
 			task.wait(DROP_WAIT)
-			table.clear(skipped) -- item yang gagal tadi boleh dicoba lagi
+			table.clear(skipped)
 		end
 	end
 
@@ -1340,7 +1309,6 @@ local function collectLoop(token)
 					flashStatus("Skip: unsafe")
 					task.wait(0.5)
 				elseif canVanish then
-					-- biasanya hilang tapi sekarang gak: kemungkinan tas penuh
 					streak += 1
 					if streak >= FAIL_SELL and dropPos then
 						sell()
@@ -1357,7 +1325,6 @@ local function collectLoop(token)
 			if holding and dropPos then
 				sell()
 			end
-			-- ulang dari awal otomatis, sama seperti STOP lalu START
 			idleSince = nil
 			table.clear(skipped)
 		end
@@ -1370,7 +1337,6 @@ local function collectLoop(token)
 
 	scan()
 	while alive(token) do
-		-- kalau ada error, loop tetap jalan (detailnya di console F9)
 		local ok, err = pcall(step)
 		if not ok then
 			warn("[AutoCollect] " .. tostring(err))
@@ -1381,14 +1347,10 @@ local function collectLoop(token)
 	end
 end
 
--- ===================== ANTI AFK =====================
--- Roblox menghitung idle dari input mouse/keyboard, bukan gerak karakter.
--- Jadi yang mencegah kick itu klik dari VirtualUser, lompat cuma variasi.
 local okVU, VirtualUser = pcall(game.GetService, game, "VirtualUser")
 local okCore, CoreGui = pcall(game.GetService, game, "CoreGui")
 
 local function overButton(x, y)
-	-- jangan di atas panel sendiri
 	local p, s = root.AbsolutePosition, root.AbsoluteSize
 	if x >= p.X - 10 and x <= p.X + s.X + 10 and y >= p.Y - 70 and y <= p.Y + s.Y + 70 then
 		return true
@@ -1412,12 +1374,10 @@ local function overButton(x, y)
 	return false
 end
 
--- titik acak di area tengah layar yang gak ada tombolnya
 local function freeSpot(size)
 	for _ = 1, 15 do
 		local x = math.random(math.floor(size.X * 0.3), math.floor(size.X * 0.7))
 		local y = math.random(math.floor(size.Y * 0.3), math.floor(size.Y * 0.65))
-		-- dicek dua kali karena tinggi topbar bisa bikin koordinat geser
 		if not overButton(x, y) and not overButton(x, y - 58) then
 			return Vector2.new(x, y)
 		end
@@ -1425,7 +1385,6 @@ local function freeSpot(size)
 	return Vector2.new(0, 0)
 end
 
--- klik KANAN: dihitung sebagai input, tapi gak mencet tombol atau pakai tool
 local function randomClick()
 	local cam = workspace.CurrentCamera
 	if not okVU or not cam then
@@ -1464,7 +1423,6 @@ local function antiAfk(token)
 	end
 end
 
--- cadangan: Roblox sendiri yang bilang kita idle
 track(player.Idled:Connect(function()
 	if running then
 		randomClick()
@@ -1487,7 +1445,6 @@ local function setRunning(on)
 	end
 end
 
--- ===================== TOMBOL & INPUT =====================
 local function toggleRun()
 	if not running and next(marks) == nil then
 		flashStatus("Error: no item")
@@ -1511,7 +1468,6 @@ end))
 itemBox.MouseButton1Click:Connect(function()
 	setMarking(marking ~= "item" and "item" or nil)
 end)
-
 
 dropBtn.MouseButton1Click:Connect(function()
 	setMarking(marking ~= "drop" and "drop" or nil)
@@ -1591,7 +1547,6 @@ track(UserInputService.InputEnded:Connect(function(input)
 	end
 end))
 
--- jumlah item yang kedeteksi per tanda: "Coin [12]"
 task.spawn(function()
 	while gui.Parent do
 		local counts = {}
@@ -1607,7 +1562,6 @@ task.spawn(function()
 	end
 end)
 
--- ===================== SIMPAN =====================
 local CONFIG_DIR = "KaylCollect"
 local canSave = typeof(writefile) == "function"
 	and typeof(readfile) == "function"
@@ -1676,7 +1630,7 @@ local function loadConfig()
 					addMark(m)
 				end
 			end
-		else -- format lama: { [nama] = visible }
+		else
 			for name, visible in pairs(data.items) do
 				if type(name) == "string" then
 					addMark({
@@ -1690,7 +1644,6 @@ local function loadConfig()
 	if type(data.drop) == "table" and #data.drop == 3 then
 		setDrop(Vector3.new(data.drop[1], data.drop[2], data.drop[3]), tostring(data.dropName or "Drop"))
 	end
-	-- posisi panel versi lama pakai anchor kiri, jadi gak dipakai
 	local panel = data.panel
 	if data.version == 2 and type(panel) == "table" and #panel == 4 then
 		root.Position = UDim2.new(panel[1], panel[2], panel[3], panel[4])
@@ -1703,7 +1656,6 @@ paintMain()
 paintFields()
 setStatus(canSave and "Idle" or "Error: no save")
 
--- ===================== DRAG, MINIMIZE, CLOSE =====================
 do
 	local dragging, dragStart, startPos
 
@@ -1740,7 +1692,6 @@ end
 minBtn.MouseButton1Click:Connect(function()
 	body.Visible = not body.Visible
 	miniRun.Visible = not body.Visible
-	-- versi dipendekkan supaya gak menabrak tombol START / STOP
 	versionLbl.Size = body.Visible and UDim2.new(1, -34, 1, 0) or UDim2.new(1, -80, 1, 0)
 	if not body.Visible and marking then
 		setMarking(nil)
@@ -1756,7 +1707,6 @@ closeBtn.MouseButton1Click:Connect(function()
 	gui:Destroy()
 end)
 
--- ===================== INTRO =====================
 pcall(function()
 	StarterGui:SetCore("SendNotification", {
 		Title = META.title,
