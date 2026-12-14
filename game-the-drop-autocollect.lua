@@ -5,9 +5,9 @@
 | . \  / ___ \   | |  | |___
 |_|\_\/_/   \_\  |_|  |_____|
 
- [+] script   : AUTO COLLECT SC (tanpa prompt)
+ [+] script   : AUTO COLLECT COIN THE DROP
  [+] coded by : Kayl
- [+] version  : 2.13.9
+ [+] version  : 2.13.10
 ]==]
 
 local Players = game:GetService("Players")
@@ -22,7 +22,7 @@ local playerGui = player:WaitForChild("PlayerGui")
 
 local META = {
 	title = "AUTO COLLECT",
-	version = "v2.13.9",
+	version = "v2.13.10",
 	author = "Kayl",
 	guiName = "AutoCollectGui_SCFYL",
 }
@@ -46,11 +46,11 @@ local PAL = {
 }
 
 local ITEM_NAME = "coin"
-local SETTLE_TIME = 0.1
-local PICK_TIMEOUT = 0.5
+local SETTLE_TIME = 0.02
+local PICK_TIMEOUT = 0.25
 local DONE_TIME = 3
-local RETRY_TIME = 5
-local IDLE_RESET = 2
+local RETRY_TIME = 1
+local IDLE_RESET = 1
 local SAFE_DEPTH = 15
 local HAZARD_GAP = 3
 local AVOID_RADIUS = 6
@@ -702,7 +702,7 @@ local function collectItem(part, token)
 		if taken() then
 			return true
 		end
-		if os.clock() - lastTouch > 0.35 then
+		if os.clock() - lastTouch > 0.1 then
 			lastTouch = os.clock()
 			local _, _, r = getChar()
 			if r then
@@ -759,7 +759,7 @@ local function collectLoop(token)
 			lastScan = os.clock()
 			scan()
 		end
-		task.wait(0.5)
+		task.wait(0.05)
 	end
 
 	scan()
