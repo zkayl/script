@@ -8,7 +8,7 @@
  [+] script   : EVENT LOGGER
  [+] coded by : Kayl
  [+] created  : 2026-12-01
- [+] version  : 1.2.2
+ [+] version  : 1.2.3
 ]==]
 
 local Players = game:GetService("Players")
@@ -21,20 +21,45 @@ local player = Players.LocalPlayer
 local playerGui = player:WaitForChild("PlayerGui")
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 
-local COLOR = {
-	bg      = Color3.fromRGB(16, 16, 16),
-	stroke  = Color3.fromRGB(44, 44, 44),
-	panel   = Color3.fromRGB(26, 26, 26),
-	button  = Color3.fromRGB(34, 34, 34),
-	hover   = Color3.fromRGB(50, 50, 50),
-	text    = Color3.fromRGB(235, 235, 235),
-	dim     = Color3.fromRGB(115, 115, 115),
-	onBg    = Color3.fromRGB(240, 240, 240),
-	onText  = Color3.fromRGB(15, 15, 15),
-	out     = Color3.fromRGB(255, 190, 110),
-	inc     = Color3.fromRGB(130, 200, 255),
-	dump    = Color3.fromRGB(150, 230, 150),
+local META = {
+	title = "REMOTE LOGGER",
+	version = "v1.2.3",
+	author = "Kayl",
+	guiName = "RemoteLoggerGui_SCFYL",
+	introName = "RemoteLoggerIntro_SCFYL",
 }
+
+local COLOR = {
+	bg           = Color3.fromRGB(14, 14, 16),
+	panel        = Color3.fromRGB(22, 22, 25),
+	pill         = Color3.fromRGB(44, 44, 50),
+	pillHover    = Color3.fromRGB(60, 60, 68),
+	stroke       = Color3.fromRGB(50, 50, 57),
+	strokeHover  = Color3.fromRGB(100, 100, 110),
+	text         = Color3.fromRGB(236, 236, 240),
+	soft         = Color3.fromRGB(188, 188, 196),
+	muted        = Color3.fromRGB(140, 140, 150),
+	white        = Color3.fromRGB(240, 240, 244),
+	whiteHover   = Color3.fromRGB(255, 255, 255),
+	dark         = Color3.fromRGB(16, 16, 18),
+	stop         = Color3.fromRGB(64, 64, 70),
+	stopHover    = Color3.fromRGB(80, 80, 88),
+	ok           = Color3.fromRGB(74, 222, 128),
+	introOutline = Color3.fromRGB(0, 0, 0),
+}
+
+local LOG_COLOR = {
+	OUT = COLOR.text,
+	IN = COLOR.muted,
+	ATTR = COLOR.soft,
+	VALUE = COLOR.soft,
+	DUMP = COLOR.ok,
+}
+
+local WIDTH = 280
+local MINI_WIDTH = 140
+local BODY_HEIGHT = 365
+local ROOT_POSITION = UDim2.new(1, -16, 0, 16)
 
 local state = { logging = false, paused = false, group = true }
 local types = { OUT = true, IN = true, ATTR = true, VALUE = true, DUMP = true }
@@ -45,6 +70,9 @@ local DUMP_JUNK = {
 }
 local outReady = true
 
+-- =====================================================================
+-- UI HELPERS
+-- =====================================================================
 local function create(class, props, parent)
 	local obj = Instance.new(class)
 	for k, v in pairs(props) do
@@ -54,206 +82,348 @@ local function create(class, props, parent)
 	return obj
 end
 
-local function round(obj, radius)
+local function corner(obj, radius)
 	create("UICorner", { CornerRadius = UDim.new(0, radius) }, obj)
 end
 
-local function makeButton(parent, text, position, size, textSize)
-	local b = create("TextButton", {
-		AutoButtonColor = false,
-		BackgroundColor3 = COLOR.button,
-		BorderSizePixel = 0,
-		Font = Enum.Font.GothamBold,
-		Text = text,
-		TextColor3 = COLOR.text,
-		TextSize = textSize or 12,
-		Position = position,
-		Size = size,
-	}, parent)
-	round(b, 6)
-
-	b.MouseEnter:Connect(function()
-		if not b:GetAttribute("On") then
-			b.BackgroundColor3 = COLOR.hover
-		end
-	end)
-	b.MouseLeave:Connect(function()
-		if not b:GetAttribute("On") then
-			b.BackgroundColor3 = COLOR.button
-		end
-	end)
-	return b
+local function stroke(obj, color, thickness, mode)
+	return create("UIStroke", {
+		Color = color or COLOR.stroke,
+		Thickness = thickness or 1,
+		ApplyStrokeMode = mode or Enum.ApplyStrokeMode.Border,
+	}, obj)
 end
 
-local function setToggle(btn, on)
-	btn:SetAttribute("On", on)
-	btn.BackgroundColor3 = on and COLOR.onBg or COLOR.button
-	btn.TextColor3 = on and COLOR.onText or COLOR.text
+local function pad(obj, left, right, top, bottom)
+	create("UIPadding", {
+		PaddingLeft = UDim.new(0, left),
+		PaddingRight = UDim.new(0, right),
+		PaddingTop = UDim.new(0, top),
+		PaddingBottom = UDim.new(0, bottom),
+	}, obj)
 end
 
-for _, name in ipairs({ "RemoteLoggerGui_SCFYL", "RemoteLoggerIntro_SCFYL" }) do
-	local old = playerGui:FindFirstChild(name)
-	if old then old:Destroy() end
+local function vlist(obj, gap)
+	create("UIListLayout", {
+		Padding = UDim.new(0, gap),
+		SortOrder = Enum.SortOrder.LayoutOrder,
+	}, obj)
 end
 
+local function tw(obj, time, props, style, direction)
+	local tween = TweenService:Create(
+		obj,
+		TweenInfo.new(time, style or Enum.EasingStyle.Quad, direction or Enum.EasingDirection.Out),
+		props
+	)
+	tween:Play()
+	return tween
+end
+
+local function guiParents()
+	local found = {}
+	if typeof(gethui) == "function" then
+		local ok, ui = pcall(gethui)
+		if ok and ui then table.insert(found, ui) end
+	end
+	local ok, core = pcall(function() return game:GetService("CoreGui") end)
+	if ok and core then table.insert(found, core) end
+	table.insert(found, playerGui)
+	return found
+end
+
+local function mount(screenGui)
+	for _, parent in ipairs(guiParents()) do
+		local ok = pcall(function() screenGui.Parent = parent end)
+		if ok and screenGui.Parent == parent then return end
+	end
+end
+
+for _, parent in ipairs(guiParents()) do
+	for _, name in ipairs({ META.guiName, META.introName }) do
+		pcall(function()
+			local old = parent:FindFirstChild(name)
+			if old then old:Destroy() end
+		end)
+	end
+end
+
+-- =====================================================================
+-- WINDOW
+-- =====================================================================
 local gui = create("ScreenGui", {
-	Name = "RemoteLoggerGui_SCFYL",
+	Name = META.guiName,
 	ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
 	ResetOnSpawn = false,
-}, playerGui)
+	DisplayOrder = 999,
+})
+mount(gui)
 
-local WIDTH = 360
-local HEADER = 30
-local FULL_SIZE = UDim2.new(0, WIDTH, 0, 470)
-local MINI_SIZE = UDim2.new(0, WIDTH, 0, HEADER)
-
-local frame = create("Frame", {
+local frame = create("CanvasGroup", {
 	Name = "Main",
 	Active = true,
+	AnchorPoint = Vector2.new(1, 0),
+	AutomaticSize = Enum.AutomaticSize.Y,
 	BackgroundColor3 = COLOR.bg,
 	BorderSizePixel = 0,
-	ClipsDescendants = true,
+	GroupTransparency = 1,
 	Visible = false,
-	Position = UDim2.new(0.08, 0, 0.18, 0),
-	Size = FULL_SIZE,
+	Position = ROOT_POSITION,
+	Size = UDim2.new(0, WIDTH, 0, 0),
 }, gui)
-round(frame, 10)
-create("UIStroke", { Color = COLOR.stroke, Thickness = 1 }, frame)
+corner(frame, 10)
+stroke(frame)
+pad(frame, 8, 8, 8, 8)
+vlist(frame, 6)
 
 local header = create("Frame", {
+	Active = true,
 	BackgroundTransparency = 1,
-	Size = UDim2.new(1, 0, 0, HEADER),
+	LayoutOrder = 1,
+	Size = UDim2.new(1, 0, 0, 16),
 }, frame)
 
 create("TextLabel", {
 	BackgroundTransparency = 1,
-	Font = Enum.Font.GothamBold,
-	Text = "REMOTE LOGGER",
-	TextColor3 = COLOR.text,
-	TextSize = 12,
+	Font = Enum.Font.GothamMedium,
+	Text = META.version,
+	TextColor3 = COLOR.muted,
+	TextSize = 10,
 	TextXAlignment = Enum.TextXAlignment.Left,
-	Position = UDim2.new(0, 12, 0, 0),
-	Size = UDim2.new(0, 140, 0, HEADER),
+	Size = UDim2.new(0, 40, 1, 0),
 }, header)
 
-local function headerButton(text, xOffset, size)
+local showingInfo = false
+local minimized = false
+
+local function headBtn(text, fromRight, isActive)
 	local b = create("TextButton", {
 		AutoButtonColor = false,
 		BackgroundTransparency = 1,
 		Font = Enum.Font.GothamBold,
 		Text = text,
-		TextColor3 = COLOR.dim,
-		TextSize = size or 15,
-		Position = UDim2.new(1, xOffset, 0, 4),
-		Size = UDim2.new(0, 22, 0, 22),
+		TextColor3 = COLOR.muted,
+		TextSize = 12,
+		Position = UDim2.new(1, -fromRight, 0, 0),
+		Size = UDim2.new(0, 16, 0, 16),
 	}, header)
 	b.MouseEnter:Connect(function() b.TextColor3 = COLOR.text end)
 	b.MouseLeave:Connect(function()
-		if not b:GetAttribute("On") then
-			b.TextColor3 = COLOR.dim
-		end
+		b.TextColor3 = (isActive and isActive()) and COLOR.text or COLOR.muted
 	end)
 	return b
 end
 
-local closeBtn = headerButton("×", -28, 17)
-local miniBtn  = headerButton("–", -50)
-local infoBtn  = headerButton("i", -72, 13)
+local closeBtn = headBtn("×", 16)
+local miniBtn  = headBtn("–", 34)
+local infoBtn  = headBtn("i", 52, function() return showingInfo end)
 
-local divider = create("Frame", {
-	BackgroundColor3 = COLOR.stroke,
-	BorderSizePixel = 0,
-	Position = UDim2.new(0, 0, 0, HEADER),
-	Size = UDim2.new(1, 0, 0, 1),
-}, frame)
+local hoveringMain = {}
+
+local function paintMain(btn)
+	local hovering = hoveringMain[btn]
+	if state.logging then
+		btn.BackgroundColor3 = hovering and COLOR.stopHover or COLOR.stop
+		btn.TextColor3 = COLOR.text
+	else
+		btn.BackgroundColor3 = hovering and COLOR.whiteHover or COLOR.white
+		btn.TextColor3 = COLOR.dark
+	end
+end
+
+local function primaryBtn(parent, props, radius)
+	props.AutoButtonColor = false
+	props.BorderSizePixel = 0
+	props.Font = Enum.Font.GothamBold
+	local b = create("TextButton", props, parent)
+	corner(b, radius)
+	b.MouseEnter:Connect(function()
+		hoveringMain[b] = true
+		paintMain(b)
+	end)
+	b.MouseLeave:Connect(function()
+		hoveringMain[b] = false
+		paintMain(b)
+	end)
+	paintMain(b)
+	return b
+end
+
+-- tombol start/stop saat minimize, di kiri tombol minimize
+local miniLogBtn = primaryBtn(header, {
+	Text = "START",
+	TextSize = 10,
+	Visible = false,
+	Position = UDim2.new(1, -72, 0, 0),
+	Size = UDim2.new(0, 36, 0, 16),
+}, 5)
 
 local body = create("Frame", {
 	Name = "Body",
 	BackgroundTransparency = 1,
-	Position = UDim2.new(0, 10, 0, HEADER + 8),
-	Size = UDim2.new(1, -20, 1, -(HEADER + 16)),
+	LayoutOrder = 2,
+	Size = UDim2.new(1, 0, 0, BODY_HEIGHT),
 }, frame)
+vlist(body, 6)
 
-local ROW = 28
+local statusBox = create("Frame", {
+	BackgroundColor3 = COLOR.panel,
+	BorderSizePixel = 0,
+	LayoutOrder = 1,
+	Size = UDim2.new(1, 0, 0, 24),
+}, body)
+corner(statusBox, 6)
+stroke(statusBox)
 
-local logBtn   = makeButton(body, "START LOG", UDim2.new(0, 0, 0, 0), UDim2.new(0, 84, 0, ROW), 11)
-local pauseBtn = makeButton(body, "PAUSE", UDim2.new(0, 88, 0, 0), UDim2.new(0, 62, 0, ROW), 11)
-local clearBtn = makeButton(body, "CLEAR", UDim2.new(0, 154, 0, 0), UDim2.new(0, 52, 0, ROW), 11)
-local copyBtn  = makeButton(body, "COPY", UDim2.new(0, 210, 0, 0), UDim2.new(0, 40, 0, ROW), 11)
-local saveBtn  = makeButton(body, "SAVE", UDim2.new(0, 254, 0, 0), UDim2.new(0, 40, 0, ROW), 11)
-local dumpBtn  = makeButton(body, "DUMP", UDim2.new(0, 298, 0, 0), UDim2.new(0, 42, 0, ROW), 11)
-
-local typeButtons = {}
-local TYPE_LIST = { "OUT", "IN", "ATTR", "VALUE" }
-for i, kind in ipairs(TYPE_LIST) do
-	local b = makeButton(body, kind, UDim2.new(0, (i - 1) * 69, 0, 34), UDim2.new(0, 64, 0, ROW), 11)
-	setToggle(b, true)
-	typeButtons[kind] = b
-end
-local groupBtn = makeButton(body, "GROUP", UDim2.new(0, 276, 0, 34), UDim2.new(0, 64, 0, ROW), 11)
-setToggle(groupBtn, true)
-
-local function makeBox(placeholder, y)
-	local box = create("TextBox", {
-		BackgroundColor3 = COLOR.panel,
-		BorderSizePixel = 0,
-		ClearTextOnFocus = false,
-		Font = Enum.Font.Gotham,
-		PlaceholderText = placeholder,
-		PlaceholderColor3 = COLOR.dim,
-		Text = "",
-		TextColor3 = COLOR.text,
-		TextSize = 12,
-		TextXAlignment = Enum.TextXAlignment.Left,
-		Position = UDim2.new(0, 0, 0, y),
-		Size = UDim2.new(1, 0, 0, ROW),
-	}, body)
-	round(box, 6)
-	create("UIPadding", { PaddingLeft = UDim.new(0, 8) }, box)
-	return box
-end
-
-local filterBox = makeBox("Filter log...", 68)
-local excludeBox = makeBox("Exclude (pisah koma): AnimStamp, MinasGolpe", 102)
+local statusDot = create("Frame", {
+	BackgroundColor3 = COLOR.muted,
+	BorderSizePixel = 0,
+	Position = UDim2.new(0, 8, 0.5, -3),
+	Size = UDim2.new(0, 6, 0, 6),
+}, statusBox)
+corner(statusDot, 3)
 
 local status = create("TextLabel", {
 	BackgroundTransparency = 1,
 	Font = Enum.Font.Gotham,
-	Text = "Belum jalan",
-	TextColor3 = COLOR.dim,
-	TextSize = 11,
+	Text = "Idle",
+	TextColor3 = COLOR.text,
+	TextSize = 10,
+	TextTruncate = Enum.TextTruncate.AtEnd,
 	TextXAlignment = Enum.TextXAlignment.Left,
-	Position = UDim2.new(0, 2, 0, 136),
-	Size = UDim2.new(1, 0, 0, 16),
+	Position = UDim2.new(0, 20, 0, 0),
+	Size = UDim2.new(1, -28, 1, 0),
+}, statusBox)
+
+local logBtn = primaryBtn(body, {
+	Text = "START LOG",
+	TextSize = 11,
+	LayoutOrder = 2,
+	Size = UDim2.new(1, 0, 0, 28),
+}, 6)
+
+local function field(parent, title, props)
+	props.BackgroundTransparency = 1
+	local holder = create("Frame", props, parent)
+	local box = create("Frame", {
+		BackgroundTransparency = 1,
+		Position = UDim2.new(0, 0, 0, 7),
+		Size = UDim2.new(1, 0, 0, 34),
+	}, holder)
+	corner(box, 6)
+	local fieldStroke = stroke(box)
+	local fieldLbl = create("TextLabel", {
+		AnchorPoint = Vector2.new(0.5, 0),
+		AutomaticSize = Enum.AutomaticSize.X,
+		BackgroundColor3 = COLOR.bg,
+		BorderSizePixel = 0,
+		Font = Enum.Font.GothamMedium,
+		Text = title,
+		TextColor3 = COLOR.muted,
+		TextSize = 10,
+		Position = UDim2.new(0.5, 0, 0, 0),
+		Size = UDim2.new(0, 0, 0, 14),
+		ZIndex = 3,
+	}, holder)
+	pad(fieldLbl, 5, 5, 0, 0)
+	box.MouseEnter:Connect(function() fieldStroke.Color = COLOR.strokeHover end)
+	box.MouseLeave:Connect(function() fieldStroke.Color = COLOR.stroke end)
+	return box
+end
+
+local function pillBtn(box, text, index)
+	local b = create("TextButton", {
+		AutoButtonColor = false,
+		BackgroundColor3 = COLOR.pill,
+		BorderSizePixel = 0,
+		Font = Enum.Font.GothamBold,
+		Text = text,
+		TextColor3 = COLOR.text,
+		TextSize = 10,
+		Position = UDim2.new(0, 7 + (index - 1) * 51, 0, 10),
+		Size = UDim2.new(0, 47, 0, 20),
+	}, box)
+	corner(b, 5)
+	b.MouseEnter:Connect(function() b.BackgroundColor3 = COLOR.pillHover end)
+	b.MouseLeave:Connect(function() b.BackgroundColor3 = COLOR.pill end)
+	return b
+end
+
+local function setToggle(btn, on)
+	btn.TextColor3 = on and COLOR.ok or COLOR.muted
+end
+
+local actionBox = field(body, "Actions", { LayoutOrder = 3, Size = UDim2.new(1, 0, 0, 41) })
+local pauseBtn = pillBtn(actionBox, "PAUSE", 1)
+local clearBtn = pillBtn(actionBox, "CLEAR", 2)
+local copyBtn  = pillBtn(actionBox, "COPY", 3)
+local saveBtn  = pillBtn(actionBox, "SAVE", 4)
+local dumpBtn  = pillBtn(actionBox, "DUMP", 5)
+
+local typeBox = field(body, "Show", { LayoutOrder = 4, Size = UDim2.new(1, 0, 0, 41) })
+local typeButtons = {}
+local TYPE_LIST = { "OUT", "IN", "ATTR", "VALUE" }
+for i, kind in ipairs(TYPE_LIST) do
+	local b = pillBtn(typeBox, kind, i)
+	setToggle(b, true)
+	typeButtons[kind] = b
+end
+local groupBtn = pillBtn(typeBox, "GROUP", 5)
+setToggle(groupBtn, true)
+
+local filterRow = create("Frame", {
+	BackgroundTransparency = 1,
+	LayoutOrder = 5,
+	Size = UDim2.new(1, 0, 0, 41),
 }, body)
+
+local function makeBox(title, placeholder, position)
+	local fieldBox = field(filterRow, title, { Position = position, Size = UDim2.new(0.5, -3, 1, 0) })
+	return create("TextBox", {
+		BackgroundTransparency = 1,
+		ClearTextOnFocus = false,
+		ClipsDescendants = true,
+		Font = Enum.Font.Gotham,
+		PlaceholderText = placeholder,
+		PlaceholderColor3 = COLOR.muted,
+		Text = "",
+		TextColor3 = COLOR.text,
+		TextSize = 10,
+		Position = UDim2.new(0, 6, 0, 10),
+		Size = UDim2.new(1, -12, 0, 20),
+	}, fieldBox)
+end
+
+local filterBox = makeBox("Filter", "keyword", UDim2.new(0, 0, 0, 0))
+local excludeBox = makeBox("Exclude", "word1, word2", UDim2.new(0.5, 3, 0, 0))
 
 local list = create("ScrollingFrame", {
 	BackgroundTransparency = 1,
 	BorderSizePixel = 0,
 	ScrollBarThickness = 2,
-	ScrollBarImageColor3 = COLOR.dim,
+	ScrollBarImageColor3 = COLOR.muted,
 	AutomaticCanvasSize = Enum.AutomaticSize.Y,
 	CanvasSize = UDim2.new(0, 0, 0, 0),
-	Position = UDim2.new(0, 0, 0, 158),
-	Size = UDim2.new(1, 0, 1, -158),
+	LayoutOrder = 6,
+	Size = UDim2.new(1, 0, 0, 160),
 }, body)
-create("UIListLayout", {
-	Padding = UDim.new(0, 4),
-	SortOrder = Enum.SortOrder.LayoutOrder,
-}, list)
+corner(list, 6)
+stroke(list)
+pad(list, 4, 4, 4, 4)
+vlist(list, 4)
 
 local INFO = {
-	{ "START LOG", "Mulai nyatet semua RemoteEvent dan RemoteFunction yang masuk ke client, remote yang client tembak ke server (FireServer / InvokeServer, lengkap dengan nama script pemanggilnya kalau executor support), plus perubahan Attribute dan nilai Value object di ReplicatedStorage atau Workspace." },
-	{ "PAUSE", "Tahan pencatatan sementara tanpa ngosongin daftar. Klik lagi buat lanjut." },
-	{ "CLEAR", "Kosongin daftar log yang udah tercatat." },
-	{ "COPY", "Salin log yang lagi tampil (ngikutin filter, exclude, dan tombol tipe) ke clipboard, atau ke console kalau setclipboard nggak ada." },
-	{ "SAVE", "Simpan log yang lagi tampil ke file .txt di folder workspace executor (butuh writefile)." },
-	{ "DUMP", "Ambil snapshot semua Attribute dan Value yang lagi ada sekarang (hijau), nggak nunggu ada perubahan. Cocok buat flag yang nyala terus kayak perk atau buff. Cakupannya: Player kamu, ReplicatedStorage, anak langsung Workspace, dan karakter semua pemain. Isi Filter dulu (misal temper) biar hasilnya nggak banjir. Bisa dipakai walau log lagi berhenti." },
-	{ "OUT / IN / ATTR / VALUE", "Tombol tipe. OUT = client ke server, IN = server ke client, ATTR = perubahan Attribute, VALUE = perubahan Value object. Klik buat sembunyiin / tampilin tipe itu." },
-	{ "GROUP", "Baris yang persis sama dan beruntun digabung jadi satu dengan penanda xN, biar log nggak penuh sama spam." },
-	{ "Filter log...", "Ketik kata kunci buat nyempitin daftar, misal isi \"pick\" cuma nampilin baris yang ada kata pick-nya." },
-	{ "Exclude", "Kata kunci yang dibuang, pisah pakai koma, misal AnimStamp, MinasGolpe. Baris yang cocok langsung nggak dicatat sama sekali, jadi nggak makan jatah daftar." },
-	{ "Catatan OUT", "Butuh hookmetamethod dan getnamecallmethod dari executor. Kalau nggak ada, tipe OUT nggak aktif dan statusnya diberi tahu." },
+	{ "START LOG", "Records incoming RemoteEvent and RemoteFunction calls, remotes the client fires to the server (FireServer / InvokeServer, with the calling script name if supported), and Attribute and Value changes in ReplicatedStorage or Workspace." },
+	{ "PAUSE", "Holds logging without clearing the list. Click again to resume." },
+	{ "CLEAR", "Empties the recorded log list." },
+	{ "COPY", "Copies the visible log (follows filter, exclude and type toggles) to the clipboard, or prints it to the console if setclipboard is missing." },
+	{ "SAVE", "Saves the visible log as a .txt file in the executor workspace folder (needs writefile)." },
+	{ "DUMP", "Snapshots all current Attributes and Values (green) without waiting for a change. Good for always-on flags like perks or buffs. Covers your Player, ReplicatedStorage, direct children of Workspace and all player characters. Set Filter first (e.g. temper) to avoid flooding. Works while logging is stopped." },
+	{ "OUT / IN / ATTR / VALUE", "Type toggles. OUT = client to server, IN = server to client, ATTR = Attribute changes, VALUE = Value object changes. Click to hide or show." },
+	{ "GROUP", "Identical consecutive lines are merged into one with an xN counter." },
+	{ "Filter", "Type a keyword to narrow the list, e.g. \"pick\" shows only lines containing pick." },
+	{ "Exclude", "Comma-separated keywords to drop, e.g. AnimStamp, MinasGolpe. Matching lines are not recorded at all, so they do not use up the list." },
+	{ "About OUT", "Needs hookmetamethod and getnamecallmethod from the executor. Without them OUT is inactive and the status says so." },
 }
 
 local infoView = create("ScrollingFrame", {
@@ -262,25 +432,22 @@ local infoView = create("ScrollingFrame", {
 	BorderSizePixel = 0,
 	Visible = false,
 	ScrollBarThickness = 2,
-	ScrollBarImageColor3 = COLOR.dim,
+	ScrollBarImageColor3 = COLOR.muted,
 	AutomaticCanvasSize = Enum.AutomaticSize.Y,
 	CanvasSize = UDim2.new(0, 0, 0, 0),
-	Position = body.Position,
-	Size = UDim2.new(1, -20, 1, -(HEADER + 16 + 24)),
+	LayoutOrder = 3,
+	Size = UDim2.new(1, 0, 0, BODY_HEIGHT - 20),
 }, frame)
-create("UIListLayout", {
-	Padding = UDim.new(0, 8),
-	SortOrder = Enum.SortOrder.LayoutOrder,
-}, infoView)
+vlist(infoView, 8)
 
 for i, entry in ipairs(INFO) do
 	create("TextLabel", {
 		BackgroundTransparency = 1,
 		Font = Enum.Font.Gotham,
 		RichText = true,
-		Text = string.format('<b><font color="#EBEBEB">%s</font></b>\n%s', entry[1], entry[2]),
-		TextColor3 = COLOR.dim,
-		TextSize = 11,
+		Text = string.format('<b><font color="#ECECF0">%s</font></b>\n%s', entry[1], entry[2]),
+		TextColor3 = COLOR.muted,
+		TextSize = 10,
 		TextWrapped = true,
 		TextXAlignment = Enum.TextXAlignment.Left,
 		TextYAlignment = Enum.TextYAlignment.Top,
@@ -290,25 +457,20 @@ for i, entry in ipairs(INFO) do
 	}, infoView)
 end
 
-local footerLine = create("Frame", {
-	BackgroundColor3 = COLOR.stroke,
-	BorderSizePixel = 0,
-	Visible = false,
-	Position = UDim2.new(0, 0, 1, -26),
-	Size = UDim2.new(1, 0, 0, 1),
-}, frame)
-
 local footer = create("TextLabel", {
 	BackgroundTransparency = 1,
 	Font = Enum.Font.GothamMedium,
-	Text = "Script by Kayl",
-	TextColor3 = COLOR.dim,
+	Text = "Script by " .. META.author,
+	TextColor3 = COLOR.muted,
 	TextSize = 10,
 	Visible = false,
-	Position = UDim2.new(0, 0, 1, -25),
-	Size = UDim2.new(1, 0, 0, 24),
+	LayoutOrder = 4,
+	Size = UDim2.new(1, 0, 0, 14),
 }, frame)
 
+-- =====================================================================
+-- LOGIC
+-- =====================================================================
 local connections = {}
 local function track(conn)
 	table.insert(connections, conn)
@@ -428,36 +590,22 @@ local function visible(e, text)
 end
 
 local function renderRow(e)
-	local color = COLOR.text
-	if e.kind == "OUT" then
-		color = COLOR.out
-	elseif e.kind == "IN" then
-		color = COLOR.inc
-	elseif e.kind == "DUMP" then
-		color = COLOR.dump
-	end
-
 	local row = create("TextLabel", {
 		BackgroundColor3 = COLOR.panel,
 		BorderSizePixel = 0,
-		Font = Enum.Font.Code,
+		Font = Enum.Font.Gotham,
 		Text = entryText(e),
-		TextColor3 = color,
-		TextSize = 11,
+		TextColor3 = LOG_COLOR[e.kind] or COLOR.text,
+		TextSize = 10,
 		TextWrapped = true,
 		TextXAlignment = Enum.TextXAlignment.Left,
 		TextYAlignment = Enum.TextYAlignment.Top,
 		AutomaticSize = Enum.AutomaticSize.Y,
 		LayoutOrder = e.order,
-		Size = UDim2.new(1, -6, 0, 0),
+		Size = UDim2.new(1, -4, 0, 0),
 	}, list)
-	round(row, 4)
-	create("UIPadding", {
-		PaddingLeft = UDim.new(0, 6),
-		PaddingRight = UDim.new(0, 6),
-		PaddingTop = UDim.new(0, 4),
-		PaddingBottom = UDim.new(0, 4),
-	}, row)
+	corner(row, 5)
+	pad(row, 6, 6, 4, 4)
 	e.row = row
 end
 
@@ -564,12 +712,13 @@ task.spawn(function()
 				end
 			end
 
-			local prefix = "Berhenti"
+			local prefix = "Idle"
 			if state.logging then
-				prefix = state.paused and "Pause" or "Jalan"
+				prefix = state.paused and "Paused" or "Working"
 			end
-			local note = (state.logging and not outReady) and " (OUT gak aktif)" or ""
-			status.Text = string.format("%s - %d / %d log tampil%s", prefix, shown, #entries, note)
+			local note = (state.logging and not outReady) and " no OUT" or ""
+			status.Text = string.format("%s [%d/%d]%s", prefix, shown, #entries, note)
+			statusDot.BackgroundColor3 = (state.logging and not state.paused) and COLOR.ok or COLOR.muted
 
 			if follow then
 				list.CanvasPosition = Vector2.new(0, list.AbsoluteCanvasSize.Y)
@@ -689,10 +838,21 @@ track(game.DescendantAdded:Connect(function(inst)
 	end
 end))
 
-logBtn.MouseButton1Click:Connect(function()
-	state.logging = not state.logging
-	setToggle(logBtn, state.logging)
+local function paintPause()
+	pauseBtn.Text = state.paused and "RESUME" or "PAUSE"
+	pauseBtn.TextColor3 = state.paused and COLOR.ok or COLOR.text
+end
+
+local function setRunning()
 	logBtn.Text = state.logging and "STOP LOG" or "START LOG"
+	miniLogBtn.Text = state.logging and "STOP" or "START"
+	paintMain(logBtn)
+	paintMain(miniLogBtn)
+end
+
+local function toggleLog()
+	state.logging = not state.logging
+	setRunning()
 
 	if state.logging then
 		outReady = installOutgoing()
@@ -703,17 +863,18 @@ logBtn.MouseButton1Click:Connect(function()
 	else
 		env.SCFYL_SINK = nil
 		state.paused = false
-		setToggle(pauseBtn, false)
-		pauseBtn.Text = "PAUSE"
+		paintPause()
 	end
 	dirty = true
-end)
+end
+
+logBtn.MouseButton1Click:Connect(toggleLog)
+miniLogBtn.MouseButton1Click:Connect(toggleLog)
 
 pauseBtn.MouseButton1Click:Connect(function()
 	if not state.logging then return end
 	state.paused = not state.paused
-	setToggle(pauseBtn, state.paused)
-	pauseBtn.Text = state.paused and "RESUME" or "PAUSE"
+	paintPause()
 	dirty = true
 end)
 
@@ -728,21 +889,21 @@ copyBtn.MouseButton1Click:Connect(function()
 
 	if typeof(setclipboard) == "function" then
 		pcall(setclipboard, text)
-		status.Text = "Log disalin ke clipboard"
+		status.Text = "Copied"
 	else
 		print(text)
-		status.Text = "setclipboard gak ada, log ditampilin di console"
+		status.Text = "Printed to console"
 	end
 end)
 
 saveBtn.MouseButton1Click:Connect(function()
 	if typeof(writefile) ~= "function" then
-		status.Text = "writefile gak ada di executor ini"
+		status.Text = "Error: no writefile"
 		return
 	end
 	local name = "SCFYL_log_" .. os.date("%Y%m%d_%H%M%S") .. ".txt"
 	local ok = pcall(writefile, name, visibleText())
-	status.Text = ok and ("Disimpan: " .. name) or "Gagal nyimpen file"
+	status.Text = ok and ("Saved: " .. name) or "Error: save failed"
 end)
 
 local dumpSeen = {}
@@ -764,7 +925,7 @@ dumpBtn.MouseButton1Click:Connect(function()
 	if dumping then return end
 	dumping = true
 	dumpSeen = {}
-	status.Text = "Dump jalan..."
+	status.Text = "Dumping..."
 
 	task.spawn(function()
 		local count = 0
@@ -816,19 +977,15 @@ groupBtn.MouseButton1Click:Connect(function()
 	setToggle(groupBtn, state.group)
 end)
 
-local minimized = false
-local showingInfo = false
-
 local function refreshView()
 	body.Visible = not minimized and not showingInfo
 	infoView.Visible = not minimized and showingInfo
 	footer.Visible = not minimized and showingInfo
-	footerLine.Visible = not minimized and showingInfo
-	divider.Visible = not minimized
-	frame.Size = minimized and MINI_SIZE or FULL_SIZE
+	frame.Size = UDim2.new(0, minimized and MINI_WIDTH or WIDTH, 0, 0)
 
-	infoBtn:SetAttribute("On", showingInfo)
-	infoBtn.TextColor3 = showingInfo and COLOR.text or COLOR.dim
+	miniLogBtn.Visible = minimized
+	infoBtn.Position = UDim2.new(1, minimized and -90 or -52, 0, 0)
+	infoBtn.TextColor3 = showingInfo and COLOR.text or COLOR.muted
 	miniBtn.Text = minimized and "+" or "–"
 end
 
@@ -852,54 +1009,65 @@ closeBtn.MouseButton1Click:Connect(function()
 	gui:Destroy()
 end)
 
+-- =====================================================================
+-- NOTIFICATION + INTRO
+-- =====================================================================
 pcall(function()
 	StarterGui:SetCore("SendNotification", {
-		Title = "SCF-YL",
-		Text = "by Kayl",
-		Duration = 5,
+		Title = META.title,
+		Text = "by " .. META.author,
+		Duration = 4,
 	})
 end)
 
 task.spawn(function()
 	local introGui = create("ScreenGui", {
-		Name = "RemoteLoggerIntro_SCFYL",
+		Name = META.introName,
 		IgnoreGuiInset = true,
 		ResetOnSpawn = false,
+		DisplayOrder = 999,
 		ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
-	}, playerGui)
+	})
+	mount(introGui)
 
-	local intro = create("TextLabel", {
-		AnchorPoint = Vector2.new(0.5, 0.5),
-		BackgroundTransparency = 1,
-		Font = Enum.Font.GothamBold,
-		Text = "Remote Logger by Kayl",
-		TextColor3 = COLOR.onBg,
-		TextSize = 36,
-		TextTransparency = 1,
-		TextStrokeColor3 = Color3.new(0, 0, 0),
-		TextStrokeTransparency = 1,
-		Position = UDim2.new(0.5, 0, 0.45, 0),
-		Size = UDim2.new(0, 500, 0, 60),
-	}, introGui)
+	local function introText(text, size, yOffset)
+		local label = create("TextLabel", {
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			BackgroundTransparency = 1,
+			Font = Enum.Font.GothamBold,
+			Text = text,
+			TextColor3 = COLOR.text,
+			TextSize = size,
+			Position = UDim2.new(0.5, 0, 0.4, yOffset),
+			Size = UDim2.new(0, 500, 0, size + 8),
+		}, introGui)
+		return label, stroke(label, COLOR.introOutline, 2, Enum.ApplyStrokeMode.Contextual)
+	end
 
-	local tweenIn = TweenService:Create(
-		intro,
-		TweenInfo.new(0.7, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
-		{ TextTransparency = 0, TextStrokeTransparency = 0.5, Position = UDim2.new(0.5, 0, 0.5, 0) }
-	)
-	tweenIn:Play()
-	tweenIn.Completed:Wait()
+	local titleLbl, titleStroke = introText(META.title, 28, 0)
+	local versionLbl, versionStroke = introText(META.version, 20, 36)
+	titleLbl.MaxVisibleGraphemes = 0
+	versionLbl.TextTransparency = 1
+	versionStroke.Transparency = 1
 
-	task.wait(1.4)
+	for i = 1, #META.title do
+		titleLbl.MaxVisibleGraphemes = i
+		task.wait(0.07)
+	end
 
-	local tweenOut = TweenService:Create(
-		intro,
-		TweenInfo.new(0.6, Enum.EasingStyle.Quad, Enum.EasingDirection.In),
-		{ TextTransparency = 1, TextStrokeTransparency = 1 }
-	)
-	tweenOut:Play()
-	tweenOut.Completed:Wait()
+	tw(versionStroke, 0.4, { Transparency = 0 })
+	tw(versionLbl, 0.4, { TextTransparency = 0, Position = UDim2.new(0.5, 0, 0.4, 32) }).Completed:Wait()
+
+	task.wait(1.1)
+
+	tw(titleLbl, 0.3, { TextTransparency = 1 })
+	tw(titleStroke, 0.3, { Transparency = 1 })
+	tw(versionStroke, 0.3, { Transparency = 1 })
+	tw(versionLbl, 0.3, { TextTransparency = 1 }).Completed:Wait()
 
 	introGui:Destroy()
+
+	frame.Position = UDim2.new(1, -16, 0, 32)
 	frame.Visible = true
+	tw(frame, 0.4, { GroupTransparency = 0, Position = ROOT_POSITION }, Enum.EasingStyle.Back)
 end)
