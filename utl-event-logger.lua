@@ -8,7 +8,7 @@
  [+] script   : EVENT LOGGER
  [+] coded by : Kayl
  [+] created  : 2026-12-01
- [+] version  : 1.2.3
+ [+] version  : 1.2.5
 ]==]
 
 local Players = game:GetService("Players")
@@ -23,7 +23,7 @@ local env = (typeof(getgenv) == "function" and getgenv()) or _G
 
 local META = {
 	title = "REMOTE LOGGER",
-	version = "v1.2.3",
+	version = "v1.2.5",
 	author = "Kayl",
 	guiName = "RemoteLoggerGui_SCFYL",
 	introName = "RemoteLoggerIntro_SCFYL",
@@ -416,7 +416,7 @@ local INFO = {
 	{ "START LOG", "Records incoming RemoteEvent and RemoteFunction calls, remotes the client fires to the server (FireServer / InvokeServer, with the calling script name if supported), and Attribute and Value changes in ReplicatedStorage or Workspace." },
 	{ "PAUSE", "Holds logging without clearing the list. Click again to resume." },
 	{ "CLEAR", "Empties the recorded log list." },
-	{ "COPY", "Copies the visible log (follows filter, exclude and type toggles) to the clipboard, or prints it to the console if setclipboard is missing." },
+	{ "COPY", "Copies the visible log (follows filter, exclude and type toggles) to the clipboard. Long logs are split: paste, then press the button (e.g. 2/4) for the next part. If copying fails, saves it to a file or prints it to the console." },
 	{ "SAVE", "Saves the visible log as a .txt file in the executor workspace folder (needs writefile)." },
 	{ "DUMP", "Snapshots all current Attributes and Values (green) without waiting for a change. Good for always-on flags like perks or buffs. Covers your Player, ReplicatedStorage, direct children of Workspace and all player characters. Set Filter first (e.g. temper) to avoid flooding. Works while logging is stopped." },
 	{ "OUT / IN / ATTR / VALUE", "Type toggles. OUT = client to server, IN = server to client, ATTR = Attribute changes, VALUE = Value object changes. Click to hide or show." },
@@ -618,7 +618,31 @@ local function clearRows()
 	end
 end
 
+local COPY_LIMIT = 15000 -- byte per bagian, kecilkan kalau paste masih gagal
+local copyParts, copyIndex = nil, 1
+
+local function resetCopy()
+	copyParts, copyIndex = nil, 1
+	copyBtn.Text = "COPY"
+end
+
+local function splitText(text)
+	local parts = {}
+	local startAt = 1
+	while startAt <= #text do
+		local stopAt = math.min(startAt + COPY_LIMIT - 1, #text)
+		if stopAt < #text then
+			local cut = string.sub(text, startAt, stopAt):match("^.*()\n")
+			if cut then stopAt = startAt + cut - 1 end
+		end
+		table.insert(parts, string.sub(text, startAt, stopAt))
+		startAt = stopAt + 1
+	end
+	return parts
+end
+
 local function renderAll()
+	resetCopy()
 	clearRows()
 	for _, e in ipairs(entries) do
 		if visible(e, entryText(e)) then
@@ -881,18 +905,58 @@ end)
 clearBtn.MouseButton1Click:Connect(function()
 	entries = {}
 	clearRows()
+	resetCopy()
 	dirty = true
 end)
 
 copyBtn.MouseButton1Click:Connect(function()
-	local text = visibleText()
+	if not copyParts then
+		local all = visibleText()
+		if all == "" then
+			status.Text = "Error: nothing to copy"
+			return
+		end
+		copyParts = splitText(all)
+	end
+	local text = copyParts[copyIndex]
 
-	if typeof(setclipboard) == "function" then
-		pcall(setclipboard, text)
-		status.Text = "Copied"
+	local copy = (typeof(setclipboard) == "function" and setclipboard)
+		or (typeof(toclipboard) == "function" and toclipboard)
+	local ok, err = false, "no setclipboard"
+	if copy then
+		ok, err = pcall(copy, text)
+	end
+
+	-- cek isi clipboard kalau executor bisa membacanya
+	if ok and typeof(getclipboard) == "function" then
+		local readOk, got = pcall(getclipboard)
+		if readOk and typeof(got) == "string" and got ~= "" and got:gsub("\r", "") ~= text then
+			ok, err = false, "clipboard mismatch"
+		end
+	end
+
+	if ok then
+		local total = #copyParts
+		status.Text = string.format("Copied part %d/%d (%.1f KB)", copyIndex, total, #text / 1024)
+		if copyIndex < total then
+			copyIndex += 1
+			copyBtn.Text = copyIndex .. "/" .. total
+		else
+			resetCopy()
+		end
+		return
+	end
+
+	-- cadangan: simpan ke file, atau console
+	warn("[Logger] copy failed: " .. tostring(err))
+	text = table.concat(copyParts)
+	resetCopy()
+	local name = "SCFYL_copy_" .. os.date("%H%M%S") .. ".txt"
+	if typeof(writefile) == "function" and pcall(writefile, name, text) then
+		status.Text = "Copy failed, saved: " .. name
 	else
 		print(text)
-		status.Text = "Printed to console"
+		status.Text = "Copy failed, see console"
 	end
 end)
 
